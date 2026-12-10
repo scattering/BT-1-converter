@@ -70,9 +70,13 @@ Pyodide/NumPy and probes actual browser filesystem support. Then:
    scans** is explicitly selected.
 
 Correct mode is the default. Conditional covariance is available only with
-correct mode and independent uncertainty. An incomplete contiguous prefix
-requires the explicit correct-mode option; legacy conversion requires complete
-BT-1 acquisitions. The existing CLI validates incompatible choices.
+correct mode and independent uncertainty. **Convert available data from
+unfinished scans** is enabled by default in both modes. An unfinished file must
+contain a valid contiguous prefix; its partial label, recorded/planned point
+counts and warnings are retained. Turn this option off to require complete
+acquisitions. **Fetch & convert latest** follows the same setting: the default
+converts the newest usable snapshot, including a partial one; strict mode seeks
+the latest complete scan and says so.
 
 The new **Workspace** and **Documentation** tabs keep guidance available while
 the runtime loads or a conversion runs, without resetting scans, settings or
@@ -113,11 +117,12 @@ are rejected. A cutoff that removes an entire required bank is rejected during
 preparation. Changing settings does not rewrite completed results: rerun the
 conversion to obtain new output, and review its per-input cutoff record.
 
-Correct mode can combine scans prepared with different cutoffs. Legacy
-combination still requires matching prepared detector grids/calibrations;
-different numeric cutoffs are allowed only when they produce compatible grids.
-For matching acquisitions, applying one cutoff to the selection is usually the
-convenient legacy workflow. Otherwise choose correct mode or convert separately.
+The default raw-count sum combines only the common aligned measured range of
+each detector, in either mode. Different cutoffs can exclude additional leading
+points from a less-trimmed input; the common ranges, source slices and exclusions
+are recorded in JSON. The optional weighted method retains the previous rules:
+correct mode accepts different prepared starts, while legacy weighted combination
+requires identical prepared grids and calibrations.
 Combination suggestions warn about different cutoff settings without altering
 the chosen values or establishing scientific equivalence.
 
@@ -126,7 +131,7 @@ applied cutoff in each input's preparation metadata before exposing downloads.
 JSON records requested cutoff and removed leading-point counts for every input;
 result cards retain the cutoff settings used for that conversion.
 
-Local checks for this revision passed 137 full native tests without skips,
+Historical checks for the November 13 cutoff revision passed 137 full native tests without skips,
 32 browser adapter/export tests run natively, and 17 Node grouping/cutoff tests.
 The independent oracle audit passed 10 PROPREP RAW and 48 GFORMAT declared-array
 comparisons; the preparation/reduction kernels retain their release hashes.
@@ -149,6 +154,26 @@ comparisons above cover the three combined cases. Screenshot:
 
 ## Selecting scans and identifying combined results
 
+December 10 validation: the full native suite passed **158 tests without skips**,
+browser Python helpers **36**, and JavaScript helpers **25**. Independent Fortran
+checks covered 11 partial/sum/weighted numerical cases. Rerunning 800 conversions
+over 100 complete scans left all 2,400 RAW/CSV/GSAS outputs byte-identical.
+The live in-app browser converted Craig's 121/201-point attachment in both modes,
+verified strict refusal and the two-selection guard, and produced legacy summed,
+correct mixed-cutoff summed/covariance, and explicit weighted results. Reload
+preserved their method/partial labels. Download capture timed out; no disk-saved
+browser-byte comparison is claimed for this UI run. Evidence is under
+`artifacts/fixes-20261210/`.
+
+The actual production worker passed nine targeted API/export cases under
+isolated Node/Pyodide with native comparisons, including Craig's file, strict
+refusal, sum/weighted methods and mixed cutoffs. Its 19-case shared matrix
+completed all conversions and 11 safety checks; 18 cases matched exactly, with
+the existing optional correct/legacy-linear one-ULP sigma difference unchanged
+(GSAS exact). The Node asset/publication adapters and hashes are documented in
+`artifacts/pyodide-fixes-20261210-worker/`. These worker checks are distinct from
+the live UI checks above.
+
 With two or more scans selected, **Combine N selected scans** is the primary
 action; **Convert N separately** remains a distinct choice. Suggested groups
 only select inputs. The one-scan **Fetch & convert latest** shortcut refuses to
@@ -158,19 +183,33 @@ preserving the current selection and results.
 Before creating DAT or exposing new download links, the browser verifies result
 names/group counts, ordered input paths/SHA-256 hashes/byte counts, and output
 SHA-256 hashes/byte counts against the conversion request and generated files.
-Combined results show their input filenames and the first input's normalization
-monitor above the downloads. The combined GSAS, FullProf DAT, CSV, JSON and
-optional covariance files appear first. **Prepared input files (not combined)**
-is collapsed separately: each RAW file is one individual prepared acquisition,
-not the combined pattern.
+The selected combination method is also verified against the result metadata.
+Combined results show their input filenames and method above the downloads.
+The default **Add raw counts (PROPREP -s)** pools integer detector counts before
+reduction and records the sum of monitors as exposure; it does not normalize
+the result back to the first scan's scale. A combined `.raw` download appears
+with GSAS, FullProf DAT, CSV, JSON and optional covariance. Individual prepared
+RAW files remain in the collapsed **Prepared input files (not combined)** section.
 
-Combination produces a monitor-normalized inverse-variance estimate. It does
-not sum raw counts, so its intensity scale can resemble the first input even
-when both scans contribute. A real-data audit of `Mn5Si001.bt1`/`Mn5Si002.bt1`
+Raw-count addition requires the original BT-1 metadata, identical calibration
+and verified instrument configuration. Only common aligned detector ranges are
+used; exclusions are reported. Missing counts in any source mask the pooled
+observation. The independent-count assumption requires separate acquisitions
+of the same sample/state, not overlapping snapshots of a growing scan. See
+[the numerical contract](../PYTHON_MODES.md#combining-acquisitions).
+
+**Weighted average (GFORMAT -s)** preserves the earlier monitor-normalized
+inverse-variance estimate, with the first input as normalization reference.
+It also accepts prepared RAW and does not produce a summed RAW file. Previously
+cached results are labelled with their historical weighted method; changing
+today's selector does not relabel or recalculate them.
+
+The following is historical evidence for the November 13 weighted workflow.
+A real-data audit of `Mn5Si001.bt1`/`Mn5Si002.bt1`
 succeeded in both modes and both input orders, with both sources in metadata
 and different combined intensities/uncertainties from the first scan alone.
 This establishes the checked combination behavior, not the exact sequence
-behind a reported first-scan-only result. Current local checks passed: the full
+behind a reported first-scan-only result. Those local checks passed: the full
 native suite (126 tests, no skips), 20 browser download/FullProf helper tests
 run natively, 10 Node grouping tests on this Mac (no skips), and eight native
 CLI/finalizer end-to-end runs. The latter report is
@@ -422,8 +461,9 @@ The quick conversion therefore chose complete `Mn5Si006.bt1`. These are
 observed snapshots; the growing acquisition may change after this check.
 
 A catalog entry being newest does not establish a complete acquisition. The
-UI inspects scan completeness and keeps incomplete prefixes distinct; partial
-conversion requires explicit correct-mode selection. Combination remains
+UI inspects scan completeness and keeps incomplete prefixes distinct; valid
+partial prefixes now convert by default in both modes, with a strict option.
+Combination remains
 explicit and subject to the existing compatibility checks. The experiment
 directory is currently fixed in `ncnr.mjs`; this is not a search of all NCNR
 experiments. Retrieval requires access to NCNR, and newer server contents must

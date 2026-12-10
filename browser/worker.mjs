@@ -1,4 +1,5 @@
 import { CONFIG } from './runtime-config.mjs';
+import { conversionPolicyArgs } from './conversion-options.mjs';
 
 const assetURL = (base, name = '') => new URL(name, new URL(base, import.meta.url)).href;
 const sourceHashes = {};
@@ -18,7 +19,7 @@ const ready = (async () => {
   await py.loadPackage('numpy');
   py.FS.mkdirTree('/app/bt1modern');
   py.FS.mkdirTree('/app/browser');
-  for (const name of ['__init__', '__main__', 'cli', 'io', 'reduce', 'legacy', 'gsas']) {
+  for (const name of ['__init__', '__main__', 'cli', 'io', 'reduce', 'legacy', 'gsas', 'combine']) {
     const bytes = await (await fetchOK(assetURL(CONFIG.packageURL, `${name}.py`))).arrayBuffer();
     sourceHashes[`bt1modern/${name}.py`] = await sha256(bytes);
     py.FS.writeFile(`/app/bt1modern/${name}.py`, new Uint8Array(bytes));
@@ -110,8 +111,7 @@ json.dumps({'code': code, 'stdout': out.getvalue(), 'stderr': err.getvalue()})
     }
     if (options.uncertainty !== 'default') args.push('--uncertainty', options.uncertainty);
     if (options.covariance) args.push('--covariance');
-    if (options.combine) args.push('--combine', options.combineName || 'combined');
-    if (options.partial) args.push('--allow-partial');
+    args.push(...conversionPolicyArgs(options));
     if (options.allowMixedTemperature) args.push('--allow-mixed-temperature');
     py.globals.set('browser_argv', JSON.stringify(args));
     const result = JSON.parse(py.runPython(`
@@ -132,12 +132,14 @@ json.dumps({'code': code, 'stdout': out.getvalue(), 'stderr': err.getvalue()})
     py.globals.set('browser_summaries', result.stdout);
     py.globals.set('browser_combine_name_json', JSON.stringify(options.combine ? (options.combineName || 'combined') : null));
     py.globals.set('browser_cutoffs_json', JSON.stringify(cutoffs));
+    py.globals.set('browser_combination_json', JSON.stringify(options.combine ? (options.combineMethod || 'sum') : null));
     const summaries = JSON.parse(py.runPython(`
 import json
 from browser.downloads import finalize_outputs
 json.dumps(finalize_outputs(browser_outputs, json.loads(browser_inputs),
     json.loads(browser_summaries), combine_name=json.loads(browser_combine_name_json),
-    expected_cutoffs=json.loads(browser_cutoffs_json)), allow_nan=False)
+    expected_cutoffs=json.loads(browser_cutoffs_json),
+    expected_combination=json.loads(browser_combination_json)), allow_nan=False)
 `));
     const downloads = py.FS.readdir(`${job}/outputs`).filter(n => n !== '.' && n !== '..').map(name => ({ name, bytes: py.FS.readFile(`${job}/outputs/${name}`) }));
     return { ...result, summaries, downloads };

@@ -1,7 +1,59 @@
 # BT-1 reduction / Pyodide handoff
 
-Updated 2026-11-13 after publishing per-scan cutoff controls as `4f2e374`.
-Earlier deployment evidence is retained below.
+Updated 2026-12-10 for Craig's partial-scan report and raw-count combination.
+Earlier deployment evidence is retained below as historical evidence, not the
+current combination or partial-file policy.
+
+## December 10 fixes
+
+Craig's email attachment `ALFBA002.bt1` is a valid 121/201-point prefix, not the
+complete 201-point NCNR file with the same name. Its SHA-256 is
+`d61dca50e01213a954c9dc55193156ed5dcb3d8e9aea36f98595450d65df6ddf`.
+Original PROPREP truncates to the recorded prefix; the previous CLI rejected it
+by default and legacy mode rejected it even with `--allow-partial`.
+Both modes now convert valid prefixes by default, retain incompleteness metadata
+and warnings, and offer explicit `--require-complete` refusal. The browser uses
+the same default, including the latest-file action. Interior missing rows are
+still rejected. Original data and the parser's strict default are preserved.
+
+The earlier Combine action implemented GFORMAT `-s` weighted averaging; the
+requested PROPREP `-s` addition is a different operation. Combine now defaults
+to `--combine-method sum`, pools aligned integer counts on each detector's common
+range, and reduces once. `--combine-method weighted` explicitly retains the old
+workflow. Sum requires verified instrument/calibration compatibility and masks
+any pooled point with a missing source count. JSON preserves original input
+provenance plus common-range/source-slice metadata; a combined RAW is exported.
+Its monitor is the sum of exposures (original PROPREP retained the first monitor).
+See PYTHON_MODES.md for the pooled variance and covariance assumptions.
+
+The original 100-complete-file audit is in `artifacts/recent100-20261210/`:
+400 legacy GSAS comparisons and 400 prepared RAW comparisons passed, with no
+legacy numerical regression. Craig's email/attachment reproduction is in
+`artifacts/craig-20261210/`; those raw inputs and generated artifacts stay ignored.
+
+After the fixes, `make test-full` passed **158 tests, no skips**; browser Python
+helpers passed **36**, JavaScript helpers **25**, and the static build includes
+32 files. Independent sum/partial oracle tests cover 11 numerical cases, plus
+strict refusal. The 100-file rerun passed all 800 conversions: **2,400 RAW/CSV/GSAS
+files stayed byte-identical**, and JSON differed only in timestamps/output paths.
+Evidence: `artifacts/fixes-20261210/`, especially
+`recent100/previous-single-file-comparison.json`.
+
+Live in-app-browser checks passed Craig's partial file in both modes, strict
+refusal, the two-selection quick-action guard, legacy sum, correct mixed-cutoff
+sum with covariance, explicit weighted mode, and retained result meanings after
+reload. Summed RAW appears with the main downloads; individual RAW remains
+collapsed. Browser download capture timed out, so this UI check does not claim
+disk-saved byte parity. See `browser-ui-review.json` for that distinction.
+
+The byte-identical production worker also passed nine targeted API/export cases
+in isolated Node/Pyodide, with native output comparisons. The shared runtime
+matrix passed all 19 conversions and 11 safety checks; 18 cases matched native
+exactly and the previously documented optional correct/legacy-linear case
+retained its one-ULP sigma difference (GSAS still exact). Node-only asset-loading
+and private-MEMFS publication adapters are explicitly recorded in
+`artifacts/pyodide-fixes-20261210-worker/`; this is separate from live-browser UI
+evidence and does not weaken the production browser guard.
 
 ## Starting point
 
@@ -11,8 +63,8 @@ PROPREP/GFORMAT. Read `AGENTS.md`, `README.md`, `PYTHON_MODES.md`, and
 `LOCAL_SETUP.md` before changing it. `SOURCE_PROVENANCE.json` records imported
 source hashes. Native scientific baseline commit: `5f0e366` (relocation to user
 home). Browser implementation commit `5cb0922` was published through source
-commit `2e7de03`. Preparation/reduction kernels remain unchanged from that
-baseline; the CLI now adds explicit per-input cutoff selection.
+commit `2e7de03`. The reduction kernels remain unchanged from that baseline;
+the CLI has per-input cutoff selection, partial-file policy and raw-count pooling.
 The former `/Users/williamratcliff/Documents/Codex/bt1-converter` location is
 obsolete. The local environment was recreated after the move.
 

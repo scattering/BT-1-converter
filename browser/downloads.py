@@ -31,7 +31,8 @@ def _name(value: str) -> str:
     return value
 
 
-def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None, expected_cutoffs=None):
+def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None,
+                     expected_cutoffs=None, expected_combination=None):
     """Refuse missing/replaced inputs or outputs before offering any downloads.
 
     Provenance must identify every selected input, in normalization order, with
@@ -44,6 +45,9 @@ def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None, e
         raise ValueError("Expected distinct selected inputs")
     if any(p.is_relative_to(output) for p in inputs):
         raise ValueError("Download output directory must be separate from inputs")
+    if expected_combination is not None and (
+            combine_name is None or expected_combination not in ("sum", "weighted")):
+        raise ValueError("Combination request must select sum or weighted for a combined result")
     if expected_cutoffs is not None:
         bt1_paths = {str(p) for p in inputs if p.suffix.lower() == ".bt1"}
         if (not isinstance(expected_cutoffs, dict) or set(expected_cutoffs) != bt1_paths
@@ -78,6 +82,19 @@ def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None, e
         outputs = record.get("outputs", {})
         if not {name + ".gsas", name + ".csv"}.issubset(outputs):
             raise ValueError(f"{name}: required conversion outputs are missing")
+        if expected_combination is not None:
+            combination = record.get("reduction", {}).get("combination", {})
+            if (combination.get("method") != expected_combination
+                    or combination.get("input_count") != len(members)):
+                raise ValueError(f"{name}: applied combination method does not match the selected inputs and request")
+            if "combination" in record and record["combination"] != combination:
+                raise ValueError(f"{name}: inconsistent combination metadata")
+            if expected_combination == "sum":
+                raw_name = name + ".raw"
+                if combination.get("prepared_raw_file") != raw_name or raw_name not in outputs:
+                    raise ValueError(f"{name}: combined raw-count output is missing from the verified result")
+            elif combination.get("prepared_raw_file") is not None:
+                raise ValueError(f"{name}: weighted combination cannot claim a summed RAW output")
         for filename, expected in outputs.items():
             if Path(filename).name != filename or not filename.startswith(name + "."):
                 raise ValueError(f"{name}: unexpected conversion output path")

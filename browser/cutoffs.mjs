@@ -48,7 +48,7 @@ export function cutoffGroupWarnings(scans, drafts = new Map()) {
   try { values = eligible.map(scan => fileForConversion(scan, drafts.get(scan.id)).cutoffM4); }
   catch { return ['An M4 cutoff in this group is invalid. Correct it before conversion.']; }
   if (new Set(values).size > 1) return [
-    'M4 cutoffs differ across these scans. Preparation can produce different detector grids; legacy combination may reject them. Use correct mode, or apply the same cutoff to matching acquisitions.',
+    'M4 cutoffs differ across these scans. Sum raw counts retains only the common aligned range after each cutoff; unmatched starts and tails are trimmed. Weighted legacy combination may reject different prepared grids. Review the retained ranges in JSON.',
   ];
   return [];
 }

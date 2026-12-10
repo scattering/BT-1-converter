@@ -97,6 +97,53 @@ class DownloadTests(unittest.TestCase):
                              combine_name="combined", expected_cutoffs=cutoffs)
         self.assertFalse((self.output / "combined.dat").exists())
 
+    def combination_record(self, method="sum"):
+        summary = self.pattern("combined", self.inputs)
+        path = self.output / "combined.json"
+        record = json.loads(path.read_text())
+        combination = {"method": method, "input_count": len(self.inputs),
+                       "prepared_raw_file": "combined.raw" if method == "sum" else None}
+        record["combination"] = combination
+        record["reduction"] = {"combination": combination.copy()}
+        if method == "sum":
+            raw = self.output / "combined.raw"
+            raw.write_text("pooled detector observations\n")
+            record["outputs"][raw.name] = fingerprint(raw)
+        path.write_text(json.dumps(record))
+        return summary
+
+    def test_requested_sum_verifies_pooled_raw_and_method(self):
+        summary = self.combination_record()
+        result = finalize_outputs(self.output, self.inputs, [summary],
+                                  combine_name="combined", expected_combination="sum")
+        self.assertEqual(result[0]["fullprof"]["points"], 2)
+
+    def test_weighted_result_cannot_be_presented_as_raw_count_sum(self):
+        summary = self.combination_record("weighted")
+        with self.assertRaisesRegex(ValueError, "combination method"):
+            finalize_outputs(self.output, self.inputs, [summary],
+                             combine_name="combined", expected_combination="sum")
+        self.assertFalse((self.output / "combined.dat").exists())
+
+    def test_tampered_pooled_raw_prevents_downloads(self):
+        summary = self.combination_record()
+        (self.output / "combined.raw").write_text("changed pooled observations")
+        with self.assertRaisesRegex(ValueError, "hash/size mismatch"):
+            finalize_outputs(self.output, self.inputs, [summary],
+                             combine_name="combined", expected_combination="sum")
+        self.assertFalse((self.output / "combined.dat").exists())
+
+    def test_sum_metadata_requires_pooled_raw(self):
+        summary = self.combination_record()
+        path = self.output / "combined.json"
+        record = json.loads(path.read_text())
+        del record["outputs"]["combined.raw"]
+        path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "combined raw-count output is missing"):
+            finalize_outputs(self.output, self.inputs, [summary],
+                             combine_name="combined", expected_combination="sum")
+        self.assertFalse((self.output / "combined.dat").exists())
+
     def test_cutoff_request_rejects_missing_extra_and_invalid_values(self):
         summary = self.pattern("combined", self.inputs)
         valid = {str(p): 1.9 for p in self.inputs}

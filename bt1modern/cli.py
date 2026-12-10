@@ -34,6 +34,7 @@ from .io import parse_bt1, prepare_bt1, prepare_legacy_bt1, read_raw, write_raw
 from .reduce import reduce_datasets
 from .gsas import write_gsas, write_legacy_gsas
 from .legacy import reduce_legacy
+from .combine import sum_datasets, validate_sum_compatibility
 
 
 def _json_default(value):
@@ -153,6 +154,12 @@ def _input_cutoffs(specifications, paths):
 
 def convert(args):
     _resolve_mode_options(args)
+    combine_method = getattr(args, 'combine_method', None) or 'sum'
+    if getattr(args, 'combine_method', None) and not args.combine:
+        raise ValueError('--combine-method requires --combine')
+    require_complete = getattr(args, 'require_complete', False)
+    if require_complete and getattr(args, 'allow_partial', False):
+        raise ValueError('--require-complete and --allow-partial are mutually exclusive')
     paths = [p.expanduser().resolve(strict=True) for p in args.inputs]
     if len(set(paths)) != len(paths):
         raise ValueError('The same input path was supplied more than once')
@@ -163,9 +170,15 @@ def convert(args):
         raise ValueError('Input basenames collide; use distinct names in a separate input directory')
     input_cutoffs = _input_cutoffs(getattr(args, 'input_cutoff', None), paths)
     before = [_digest(p) for p in paths]
-    originals = [_read(p, args.allow_partial) for p in paths]
+    originals = [_read(p, allow_partial=not require_complete) for p in paths]
+    if require_complete and any(d.header.get('complete') is not True for d in originals):
+        raise ValueError('--require-complete needs BT-1 acquisition completeness; prepared RAW does not establish it')
     if [_digest(p) for p in paths] != before:
         raise RuntimeError('An input changed while parsing; retry from a stable snapshot')
+    if args.combine and combine_method == 'sum':
+        # Compare original instrument/calibration metadata before legacy RAW
+        # quantization can make distinct source calibrations appear identical.
+        validate_sum_compatibility(originals)
     datasets = []
     for path, dataset in zip(paths, originals):
         if dataset.header.get('format') == 'bt1':
@@ -173,8 +186,6 @@ def convert(args):
             if str(dataset.header.get('count_type', '')).upper() != 'NEUT':
                 raise ValueError('Only NEUT monitor-preset acquisition is supported; other counting modes need an explicit normalization model')
             if args.mode == 'legacy':
-                if dataset.header.get('complete') is not True:
-                    raise ValueError('Legacy preparation requires a complete BT-1 scan; use --mode correct for an explicitly allowed partial snapshot')
                 dataset = prepare_legacy_bt1(dataset, cutoff, args.drop_detector, args.keep_detector1)
             else:
                 dataset = prepare_bt1(dataset, cutoff, args.drop_detector, args.keep_detector1)
@@ -182,9 +193,21 @@ def convert(args):
             raise ValueError('Detector-cut options apply to .bt1 input; .raw is already prepared')
         datasets.append(dataset)
     warnings = []
+    combination = None
+    pooled = None
     if args.combine:
         warnings.extend(_check_temperatures(datasets, args.allow_mixed_temperature))
         groups = [(_name(args.combine), datasets)]
+        if combine_method == 'sum':
+            pooled, combination = sum_datasets(datasets, name=args.combine)
+            warnings.extend(combination['warnings'])
+        else:
+            combination = {'method': 'weighted', 'input_count': len(datasets),
+                           'sources': [str(d.source) for d in datasets],
+                           'input_monitors': [float(d.header['monitor']) for d in datasets],
+                           'monitor': float(datasets[0].header['monitor']),
+                           'monitor_policy': 'first input monitor; normalize and inverse-variance weight separate scan observations',
+                           'prepared_raw_file': None, 'banks': [], 'warnings': []}
     else:
         groups = [(name, [data]) for name, data in zip(names, datasets)]
     if args.covariance and args.uncertainty != 'independent':
@@ -195,6 +218,15 @@ def convert(args):
     expected = []
     if not args.no_raw:
         expected += [name+'.raw' for name, path in zip(names, paths) if path.suffix.lower() == '.bt1']
+    pooled_raw = args.combine+'.raw' if pooled is not None and not args.no_raw else None
+    # One input may reuse its identical prepared RAW; multi-input name clashes
+    # must never replace one source's preparation with a pooled observation.
+    reuse_single_raw = bool(pooled_raw and len(datasets) == 1 and
+                            args.combine == names[0] and paths[0].suffix.lower() == '.bt1')
+    if pooled_raw and not reuse_single_raw:
+        expected.append(pooled_raw)
+    if combination is not None:
+        combination['prepared_raw_file'] = pooled_raw
     for name, _ in groups:
         expected += [name+'.gsas', name+'.csv', name+'.json']
         if args.covariance:
@@ -224,10 +256,13 @@ def convert(args):
             for name, data, path in zip(names, datasets, paths):
                 if path.suffix.lower() == '.bt1':
                     write_raw(data, stage/(name+'.raw'))
+            if pooled_raw and not reuse_single_raw:
+                write_raw(pooled, stage/pooled_raw)
         for name, members in groups:
+            reduction_members = [pooled] if pooled is not None else members
             if args.mode == 'legacy':
                 try:
-                    pattern = reduce_legacy(members, uncertainty=args.uncertainty,
+                    pattern = reduce_legacy(reduction_members, uncertainty=args.uncertainty,
                         method=args.method, background=args.legacy_background, rescale=args.legacy_rescale)
                 except ValueError as error:
                     if input_cutoffs and 'identical per-detector grids and calibrations' in str(error):
@@ -236,12 +271,25 @@ def convert(args):
                                          'correct mode supports differing prepared grids') from error
                     raise
             else:
-                pattern = reduce_datasets(members, output_step=args.step, monitor=args.monitor,
+                pattern = reduce_datasets(reduction_members, output_step=args.step, monitor=args.monitor,
                     uncertainty=args.uncertainty, endpoint=args.endpoint, zero_count=args.zero_count,
                     covariance=args.covariance, method=args.method)
             pattern.metadata['mode'] = args.mode
             pattern.metadata['engine'] = 'python'
             pattern.metadata['runtime'] = 'Python and NumPy only; no native program execution'
+            if combination is not None:
+                pattern.metadata['combination'] = combination
+                pattern.metadata['sources'] = [str(d.source) for d in members]
+                if pooled is not None:
+                    pattern.metadata['pooled_source'] = pooled.source
+                    if pattern.covariance_factor is not None:
+                        factor = pattern.covariance_factor
+                        for block in factor['column_blocks']:
+                            bank = next(b for b in combination['banks'] if b['detector'] == block['detector'])
+                            block['observation_kind'] = 'pooled_count_sum'
+                            block['source_membership'] = bank['members']
+                        factor['column_index_definition'] = 'Each column is one pooled detector-row observation; source_membership maps its row to every original input after preparation'
+                        factor['statistical_interpretation'] += '; independent source counts are pooled before the observed-count variance floor is applied'
             pattern.metadata['csv_precision'] = ('Internal float32 values promoted exactly to float64; GSAS applies historical F8.0 rounding.'
                 if args.mode == 'legacy' else 'Internal float64 values; GSAS fixed fields may quantize the CSV values.')
             title = members[0].header.get('title', name)
@@ -267,6 +315,8 @@ def convert(args):
                 metadata = {k: v for k, v in factor.items() if k not in ('indptr', 'indices', 'data')}
                 metadata['row_angles_file'] = name+'.csv'
                 metadata['sample_indices'] = 'Input bank indices after preparation; see removed_leading_points in source header'
+                if pooled is not None:
+                    metadata['sample_indices'] = 'Pooled bank row indices; column_blocks.source_membership records each contributing input slice and original acquisition offset'
                 np.savez_compressed(stage/(name+'.covariance.npz'), indptr=factor['indptr'],
                     indices=factor['indices'], data=factor['data'], shape=np.asarray(factor['shape'], dtype=np.int64),
                     metadata_json=np.asarray(json.dumps(metadata, default=_json_default)))
@@ -285,15 +335,25 @@ def convert(args):
                           'GSAS stores marginal ESDs only; only correct mode offers a conditional covariance factor.',
                           'Uniform-grid missing bins are explicit zero-weight placeholders, not measured zero intensity.'],
                 'instrument_file': {'path': str(instrument), 'sha256': _digest(stage/instrument.name)} if instrument else None}
+            if combination is not None:
+                record['combination'] = combination
             if any(d.header.get('complete') is False for d in members):
-                record['warnings'].append('Explicitly converted an incomplete snapshot; this is not a complete scan.')
+                record['warnings'].append('Converted the observed contiguous prefix of an incomplete scan; no missing acquisition rows were filled. Use --require-complete to reject partial inputs.')
+                for member in members:
+                    if member.header.get('complete') is False:
+                        record['warnings'].append(f"{Path(member.source).name}: {member.header.get('recorded_points')}/{member.header.get('planned_points')} planned acquisition rows were observed.")
+                        if member.header.get('trailing_incomplete_record') is not None:
+                            record['warnings'].append(f'{Path(member.source).name}: an unfinished final detector record was excluded; only whole observed rows were used.')
             if any(d.header.get('complete') is None for d in members):
                 record['warnings'].append('RAW input does not establish acquisition completeness.')
             artifacts = [name+'.gsas', name+'.csv'] + ([name+'.covariance.npz'] if covariance else [])
+            if pooled_raw:
+                artifacts.append(pooled_raw)
             record['outputs'] = {f: {'sha256': _digest(stage/f), 'bytes': (stage/f).stat().st_size} for f in artifacts}
             (stage/(name+'.json')).write_text(json.dumps(record, indent=2, default=_json_default, allow_nan=False)+'\n')
             summaries.append({'name': name, 'mode': args.mode, 'uncertainty': args.uncertainty, 'valid_points': int(pattern.valid.sum()),
                 'gsas_banks': len(gsas['banks']), 'output': str(output/(name+'.gsas')),
+                'combination_method': combination['method'] if combination is not None else None,
                 'warnings': record['warnings']})
         if [_digest(p) for p in paths] != before:
             raise RuntimeError('An input changed during conversion; no staged outputs were published')
@@ -321,17 +381,21 @@ def main(argv=None):
     conv.add_argument('--out-dir', required=True, type=Path)
     conv.add_argument('--mode', choices=['correct', 'legacy'], default='correct',
                       help='Both are Python: correct uses strict interpolation (default), legacy reproduces historical arithmetic and grid rules')
-    conv.add_argument('--combine', metavar='NAME', help='Explicitly combine equivalent scans by inverse-variance weighting')
+    conv.add_argument('--combine', metavar='NAME', help='Combine compatible scans; sum raw counts before reduction by default')
+    conv.add_argument('--combine-method', choices=['sum', 'weighted'], default=None,
+                      help='With --combine: sum raw counts on common measured ranges (default), or retain previous monitor-normalized inverse-variance weighting')
     conv.add_argument('--allow-mixed-temperature', action='store_true', help='Permit explicit combination of scans differing by over 1 K')
-    conv.add_argument('--allow-partial', action='store_true', help='Permit and label an acquired prefix in correct mode only')
+    completeness = conv.add_mutually_exclusive_group()
+    completeness.add_argument('--allow-partial', action='store_true', help='Compatibility option: both modes accept and label contiguous acquired prefixes by default')
+    completeness.add_argument('--require-complete', action='store_true', help='Reject incomplete BT-1 acquisitions; RAW cannot establish completeness')
     conv.add_argument('--cutoff', type=float, default=1.0, help='M4 cutoff for detectors 1–3 in .bt1 files (default: 1 degree)')
     conv.add_argument('--input-cutoff', action='append', default=[], metavar='PATH=DEGREES',
                       help='Override the M4 cutoff for one selected .bt1 path; repeat for multiple inputs. '
-                           'Other inputs use --cutoff. Legacy combination still requires compatible prepared grids')
+                           'Other inputs use --cutoff. Summation uses the common aligned range; weighted legacy combination requires identical prepared grids')
     conv.add_argument('--keep-detector1', action='store_true')
     conv.add_argument('--drop-detector', action='append', type=int, default=[], metavar='N')
     conv.add_argument('--step', type=float, help='Output step in degrees; default smallest input spacing')
-    conv.add_argument('--monitor', type=float, help='Output monitor preset; default first scan in each reduction')
+    conv.add_argument('--monitor', type=float, help='Output monitor preset; default pooled total for count summation, first input otherwise')
     conv.add_argument('--method', choices=['interpolate', 'nearest'], default='interpolate')
     conv.add_argument('--uncertainty', choices=['independent', 'legacy-linear'], default=None,
                       help='Default: independent in correct mode, legacy-linear in legacy mode; selectable separately from geometry')

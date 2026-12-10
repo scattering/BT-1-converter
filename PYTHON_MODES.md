@@ -79,6 +79,43 @@ RAW field quantization in Python. A non-grid cutoff is rounded to an input row,
 which can differ from correct mode's strict predicate. Both modes preserve
 original source arrays and acquisition metadata.
 
+## Combining acquisitions
+
+`--combine` defaults to `--combine-method sum`. Preparation is performed per
+input, then integer detector counts are pooled on the common aligned measured
+range of each detector before the selected reducer runs once. Matching detector
+calibrations, wavelength, all four collimations, monochromator mosaic and
+counting mode are required. Original per-input metadata remains in the JSON;
+common-range/source-slice metadata describes any excluded leading or trailing
+points. Prepared RAW lacks sufficient instrument metadata for this operation.
+
+The statistical assumption is independent Poisson acquisitions of the same
+sample/state: summed count variance is the summed count. The correct-mode
+one-count floor applies once to a pooled zero count, not separately per scan.
+If any source count is negative/missing, the pooled observation is masked. This
+conservative rule deliberately differs from literal historical integer addition.
+Overflow is rejected. The optional covariance factor refers to pooled raw
+observations; its provenance identifies the source slices in each pool. It
+does not estimate correlations between repeated acquisitions or uncertainty in
+monitor/calibration factors. Users must not sum overlapping snapshots of one
+acquisition as independent scans.
+
+The combined RAW records the sum of input monitors as actual exposure. Original
+PROPREP `-s` retained the first monitor even after summing counts. This header
+difference is intentional: reducing the one pooled file normalizes it to itself,
+so the monitor ratio is one in either case. Declared legacy GSAS arrays can still
+match PROPREP `-s` → GFORMAT `-or`; whole RAW byte identity is not claimed.
+
+`--combine-method weighted` preserves the previous GFORMAT `-s` workflow:
+each scan remains a separate dataset, scaled to the first scan's monitor and
+combined by inverse variance. This method also accepts prepared RAW and retains
+the existing mode-specific grid checks. It produces no summed RAW download.
+
+Both CLI modes now accept valid contiguous partial BT-1 prefixes by default.
+Recorded/planned counts, incomplete status and warnings are retained; no missing
+interior row is invented. `--require-complete` restores strict CLI refusal.
+The low-level parser remains strict unless explicitly allowed to parse a prefix.
+
 ## Serialization, grids and intentional boundaries
 
 Both modes form uniform output grids and preserve missing bin positions. The
@@ -97,14 +134,13 @@ imply greater calculation precision.
 
 The CLI's per-input `--input-cutoff PATH=DEGREES` overrides and the browser's
 per-scan M4 controls select the existing preparation functions independently
-for each acquisition. They do not change cutoff arithmetic, variance policies,
-normalization or reduction order. Global `--cutoff` still defaults to 1 degree;
-an override is recorded in that input's preparation metadata. Correct mode can
-combine different prepared starts. Legacy combination retains the identical
-per-detector-grid requirement: different requested cutoffs may still work if
-their historical rounding produces the same grids, but incompatible grids are
-rejected rather than recut or padded to match. Prepared RAW cannot receive a new
-per-input cutoff because it does not retain the original acquisition points.
+for each acquisition without changing cutoff arithmetic. Global `--cutoff` still
+defaults to 1 degree; an override is recorded in that input's preparation metadata.
+Sum combination uses the common aligned range after preparation, recording any
+additional exclusions without changing the requested cutoffs. Weighted correct
+mode accepts different prepared starts; weighted legacy mode requires identical
+per-detector grids. Prepared RAW cannot receive a new per-input cutoff because
+it does not retain the original acquisition points.
 
 Intentional differences from raw historical files are explicit:
 

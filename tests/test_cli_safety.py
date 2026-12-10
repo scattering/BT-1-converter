@@ -80,7 +80,7 @@ class CLISafetyTests(unittest.TestCase):
         np.testing.assert_allclose(a['intensity'],100)
         np.testing.assert_allclose(b['intensity'],400)
         together=self.root/'together'
-        code,_,stderr=self.invoke('convert',self.a,self.b,'--out-dir',together,'--combine','sum')
+        code,_,stderr=self.invoke('convert',self.a,self.b,'--out-dir',together,'--combine','sum','--combine-method','weighted')
         self.assertEqual(code,0,stderr)
         result=np.genfromtxt(together/'sum.csv',delimiter=',',names=True)
         np.testing.assert_allclose(result['intensity'],150)

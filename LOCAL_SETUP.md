@@ -39,7 +39,7 @@ target uses three read-only source/fixture locations, overridable Make variables
 | BT1_LEGACY_FIXTURE_DIR | `/Users/williamratcliff/Library/CloudStorage/Box-Box/gformat` |
 
 Fortran must be available for the optional independent oracle tests. Inspect the
-test summary: skipped checks are not equivalent to the complete 126-test run.
+test summary: skipped checks are not equivalent to a full oracle run.
 The regression harness writes its temporary builds outside the source archive.
 
 For a standalone differential matrix, use a fresh output directory:
@@ -66,9 +66,9 @@ scientific limits are linked from VALIDATION.md and PYTHON_VALIDATION.md.
 
 ## Source history
 
-The project starts from the verified pure-Python v0.3.0 release. All runtime code,
-test modules and validation scripts were copied byte-for-byte; only project
-documentation and setup files were added or adjusted. SOURCE_PROVENANCE.json
-records original and imported hashes. Large historical validation artifacts and
+The project started from the verified pure-Python v0.3.0 release, imported
+byte-for-byte. SOURCE_PROVENANCE.json records those original/imported hashes;
+subsequent implementation changes are tracked in Git and HANDOFF.md. Large
+historical validation artifacts and
 raw experiment files remain at their original locations. Keep new generated
 files in ignored `outputs/` or `artifacts/` directories.

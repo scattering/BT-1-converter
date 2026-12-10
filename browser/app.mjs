@@ -3,6 +3,7 @@ import { fetchLatestScans, formatEasternDate, LISTING } from './ncnr.mjs';
 import { openStorage, loadPreferences, savePreferences } from './storage.mjs';
 import { proposeGroups } from './compatibility.mjs';
 import { cutoffGroupWarnings, fileForConversion, formatCutoffM4, isCutoffEligible, parseCutoffM4, planCutoffBatch, withDefaultCutoff } from './cutoffs.mjs';
+import { conversionPreferences, downloadGroups, latestScanForConversion, partialScanDescription, savedCombinationMethod, validateCombinationSelection } from './conversion-options.mjs';
 
 const byId = id => document.getElementById(id);
 const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
@@ -56,7 +57,7 @@ function currentOptions(combine = false) {
   return {
     mode: byId('mode').value, uncertainty: byId('uncertainty').value,
     method: byId('method').value, covariance: byId('covariance').checked,
-    partial: byId('partial').checked, combine, combineName: byId('combine-name').value.trim(),
+    partial: byId('partial').checked, combine, combineName: byId('combine-name').value.trim(), combineMethod: byId('combine-method').value,
     allowMixedTemperature: byId('allow-mixed-temperature').checked,
   };
 }
@@ -71,7 +72,7 @@ function controls() {
   byId('select-all').disabled = busy || !scans.size;
   byId('clear-storage').disabled = busy || (!scans.size && !results.size && !storageNotice);
   byId('covariance').disabled = busy || byId('mode').value !== 'correct' || byId('uncertainty').value === 'legacy-linear';
-  byId('partial').disabled = busy || byId('mode').value !== 'correct';
+  byId('partial').disabled = busy;
   byId('validate').disabled ||= !CONFIG.validationURL;
   byId('example').disabled ||= !CONFIG.validationURL;
   byId('diagnostics').disabled ||= !CONFIG.testURL;
@@ -275,8 +276,9 @@ function renderSelection() {
   byId('convert').classList.toggle('primary', selected.length < 2);
   byId('select-all').checked = scans.size > 0 && selected.length === scans.size;
   byId('select-all').indeterminate = selected.length > 0 && selected.length < scans.size;
-  byId('conversion-selection').textContent = selected.length ?
-    `${selected.length} selected. For combination, ${selected[0].name} supplies the normalization monitor.` : 'Select input files above. Combined scans should represent the same sample and measurement state.';
+  byId('conversion-selection').textContent = selected.length ? `${selected.length} selected. ` +
+    (byId('combine-method').value === 'sum' ? 'Combination will sum raw counts and monitor exposure on the common aligned range.' :
+      `Weighted combination uses ${selected[0].name}’s normalization monitor.`) : 'Select input files above. Combined scans should represent the same sample and measurement state.';
   controls();
 }
 function renderResults() {
@@ -293,7 +295,7 @@ function renderResults() {
     titleBlock.append(title, date);
     if (result.inputs.some(input => input.complete === false)) {
       const partial = document.createElement('span'); partial.className = 'badge partial'; partial.textContent = 'Partial snapshot'; titleBlock.append(partial);
-      const explanation = document.createElement('p'); explanation.className = 'warning'; explanation.textContent = 'Contains an incomplete acquisition prefix; this is not a complete scan.'; titleBlock.append(explanation);
+      const explanation = document.createElement('p'); explanation.className = 'warning'; explanation.textContent = `${partialScanDescription(result.inputs)}. Only recorded data were converted; this is not a complete acquisition.`; titleBlock.append(explanation);
     }
     const remove = document.createElement('button'); remove.className = 'ghost danger'; remove.textContent = 'Remove';
     remove.setAttribute('aria-label', `Remove conversion from ${formatEasternDate(result.created)}`);
@@ -308,7 +310,11 @@ function renderResults() {
       const normalization = document.createElement('p'); normalization.className = 'result-summary';
       const first = result.inputs[0];
       const monitor = Number.isFinite(first?.monitor) ? ` (${first.monitor})` : '';
-      normalization.textContent = `Normalized to ${first?.name || 'the first input'}’s monitor${monitor}. The combined intensity is a normalized inverse-variance estimate, not a sum of raw counts. Its scale can resemble the first input; uncertainties reflect all contributing scans.`;
+      const combination = savedCombinationMethod(result);
+      normalization.textContent = combination === 'sum' ?
+        'Sum raw counts: compatible detector counts and monitor exposure were added before reduction. Only common aligned ranges were retained; missing observations, if any, remain masked. See JSON for retained ranges and source slices.' : combination === 'weighted' ?
+        `${result.options.combineMethod === undefined ? 'Historical weighted result. ' : 'Weighted combination. '}Normalized to ${first?.name || 'the first input'}’s monitor${monitor}. Detector estimates were combined by inverse variance. Its scale can resemble the first input; uncertainties reflect all contributing scans.` :
+        'This saved result has an unrecognized combination method. Consult its JSON metadata before interpreting its intensity scale.';
       article.append(provenance, normalization);
     }
     const cutoffProvenance = document.createElement('p'); cutoffProvenance.className = 'result-cutoffs';
@@ -321,14 +327,14 @@ function renderResults() {
     article.append(cutoffProvenance);
     const priority = name => /\.gsas$/i.test(name) ? 0 : /\.dat$/i.test(name) ? 1 : /\.csv$/i.test(name) ? 2 : /\.json$/i.test(name) ? 3 : /\.npz$/i.test(name) ? 4 : 5;
     const ordered = [...result.files].sort((a, b) => priority(a.name) - priority(b.name) || a.name.localeCompare(b.name));
-    const primary = ordered.filter(file => !/\.raw$/i.test(file.name));
-    const prepared = ordered.filter(file => /\.raw$/i.test(file.name));
+    const { primary, prepared } = downloadGroups(result, ordered);
     function downloadLinks(files) {
       const downloads = document.createElement('div'); downloads.className = 'downloads';
       for (const file of files) {
         const url = URL.createObjectURL(file.blob); blobURLs.push(url);
         const link = document.createElement('a'); link.href = url; link.download = file.name;
-        link.textContent = /\.dat$/i.test(file.name) ? `${file.name} · FullProf` : file.name;
+        link.textContent = /\.dat$/i.test(file.name) ? `${file.name} · FullProf` :
+          savedCombinationMethod(result) === 'sum' && file.name === `${result.options.combineName}.raw` ? `${file.name} · summed detector counts` : file.name;
         if (/\.(gsas|dat)$/i.test(file.name)) link.className = 'pattern-download';
         link.title = `Download ${file.name} (${byteSize(file.blob.size)})`; downloads.append(link);
       }
@@ -402,11 +408,12 @@ async function addInputs(items, kind) {
     additions.push(existing && existing.sha256 === hash ? existing : withDefaultCutoff({
       id, name: item.file.name, bytes: item.file.bytes, sha256: hash, record,
       source: item.source || null, added: new Date().toISOString(), kind,
-      selected: kind === 'local' && record.header.complete !== false, cached: false,
+      selected: kind === 'local', cached: false,
       cutoffM4: existing?.cutoffM4,
     }));
   }
   for (const scan of additions) {
+    if (kind === 'local') scan.selected = true;
     scans.set(scan.id, scan);
     scan.cached = notePersistence(await storage.putScan({ ...scan, selected: false }));
   }
@@ -417,15 +424,16 @@ async function fetchNCNR() {
   const fetched = await fetchLatestScans({ onStatus: message => { status(message); byId('ncnr-summary').textContent = message; } });
   const added = await addInputs(fetched.items, 'ncnr');
   for (const scan of scans.values()) scan.selected = false;
-  const latestComplete = added.find(scan => scan.record.header.complete === true);
-  if (latestComplete) latestComplete.selected = true;
+  const allowPartial = byId('partial').checked;
+  const latest = latestScanForConversion(added, allowPartial);
+  if (latest) latest.selected = true;
   renderScans();
   const partial = added.filter(scan => scan.record.header.complete === false).length;
   byId('ncnr-summary').textContent = `${added.length} Mn5Si₂ scans loaded directly from NCNR; all source hashes verified. ` +
-    (latestComplete ? `${latestComplete.name} is the latest complete scan and is selected. ` : 'No complete scan in this experiment. ') +
-    (partial ? `${partial} partial scan(s) remain unselected.` : '');
+    (latest ? `${latest.name} is the latest ${allowPartial ? 'available' : 'complete'} scan and is selected. ` : 'No complete scan is available under the current setting. ') +
+    (partial ? `${partial} unfinished scan(s) are labelled in the table.` : '');
   status('NCNR scans are ready. Review the selection and conversion settings.');
-  return { added, fetched, latestComplete };
+  return { added, fetched, latest };
 }
 async function convertSelection(combine = false) {
   const selected = selectedScans();
@@ -435,10 +443,9 @@ async function convertSelection(combine = false) {
     catch (error) { throw new Error(`${scan.name}: ${error.message} Correct the M4 cutoff before converting.`); }
   });
   const options = currentOptions(combine);
-  if (combine && selected.length < 2) throw new Error('Select at least two scans to combine.');
-  if (combine && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(options.combineName)) throw new Error('The combined name must start with a letter or digit and contain only letters, digits, _, . or -.');
-  if (selected.some(scan => scan.record.header.complete === false) && (options.mode !== 'correct' || !options.partial)) {
-    throw new Error('The selection includes a partial acquisition. Choose correct mode and explicitly allow incomplete prefixes, or deselect the partial scan.');
+  validateCombinationSelection(selectedFiles, options);
+  if (selected.some(scan => scan.record.header.complete === false) && !options.partial) {
+    throw new Error('The selection includes an unfinished scan. Enable “Convert available data from unfinished scans”, or deselect it to require complete acquisitions.');
   }
   const measured = selected.map(temperature).filter(value => value.measured).map(value => value.value);
   if (combine && measured.length > 1 && Math.max(...measured) - Math.min(...measured) > 1 && !options.allowMixedTemperature) {
@@ -448,7 +455,7 @@ async function convertSelection(combine = false) {
   const converted = await request('convert', { files: selectedFiles, options });
   const result = {
     id: crypto.randomUUID(), created: new Date().toISOString(), options,
-    inputs: selected.map((scan, index) => ({ name: scan.name, sha256: scan.sha256, source: scan.source, temperature: temperature(scan).value, monitor: scan.record.header.monitor, complete: scan.record.header.complete, cutoffM4: selectedFiles[index].cutoffM4 ?? null })),
+    inputs: selected.map((scan, index) => ({ name: scan.name, sha256: scan.sha256, source: scan.source, temperature: temperature(scan).value, monitor: scan.record.header.monitor, complete: scan.record.header.complete, recordedPoints: scan.record.header.recorded_points, plannedPoints: scan.record.header.planned_points, cutoffM4: selectedFiles[index].cutoffM4 ?? null })),
     summaries: converted.summaries,
     files: converted.downloads.map(file => ({ name: file.name, blob: new Blob([file.bytes], { type: 'application/octet-stream' }) })), cached: false,
   };
@@ -550,13 +557,14 @@ function setupHelpAndTabs() {
   ];
   for (const [index, label, text] of columnHelp) headers[index].append(helpButton(label, text));
   const controlHelp = [
-    ['cutoff-batch', 'batch M4 cutoff', 'Apply one finite nonnegative cutoff to selected BT-1 inputs only, leaving unselected scans unchanged. For example, enter 1.9 for a requested 1.9° direct-beam cutoff. This affects preparation of detectors 1–3. Different prepared grids may be incompatible with legacy combination.'],
+    ['cutoff-batch', 'batch M4 cutoff', 'Apply one finite nonnegative cutoff to selected BT-1 inputs only, leaving unselected scans unchanged. For example, enter 1.9 for a requested 1.9° direct-beam cutoff. This affects preparation of detectors 1–3. Sum trims to the common aligned range after each cutoff; weighted legacy still requires matching prepared grids.'],
     ['mode', 'calculation mode', 'Correct uses float64 and enclosing measured intervals. Legacy preserves historical float32 arithmetic, snapping, masks and endpoints, then writes integer GSAS values. Both run in Python and NumPy.'],
     ['uncertainty', 'uncertainty policy', 'Independent propagation uses squared interpolation weights for variances. Legacy-linear interpolates sigma. This choice is separate from calculation mode; changing it does not change geometry or the float32/float64 precision.'],
     ['method', 'sampling method', 'Interpolate uses eligible neighbouring observations. Nearest assigns measured observations to nearest grid bins; overlaps can still be combined. Endpoint and mask rules depend on the selected mode.'],
     ['covariance', 'conditional covariance', 'Correct + independent only. The NPZ factor describes correlations from shared observations with observed variances and averaging weights held fixed. GSAS fitting does not automatically use it; monitor and calibration uncertainties are not included.'],
-    ['partial', 'partial acquisition', 'Opt in only to a valid incomplete acquisition prefix in correct mode. Missing interior rows are not invented, and outputs remain labelled Partial snapshot. Legacy requires complete BT-1 scans.'],
-    ['combine-name', 'combined output name', 'Names the combined output files. Start with a letter or digit and use only letters, digits, underscores, dots or hyphens. Inputs are prepared separately before their estimates are combined.'],
+    ['partial', 'partial acquisition', 'On by default in both modes: convert a valid recorded prefix while retaining its recorded/planned count and Partial snapshot label. Turn off to require complete scans. Missing interior rows are never invented.'],
+    ['combine-method', 'combination method', 'Sum raw counts adds compatible counts and monitor exposure on the common aligned range before reduction, and exports a summed RAW. Unmatched starts/tails are trimmed; missing observations are masked. Weighted combines normalized estimates by inverse variance using the first selected monitor. Saved historical results retain weighted semantics.'],
+    ['combine-name', 'combined output name', 'Names the combined output files. Start with a letter or digit and use only letters, digits, underscores, dots or hyphens. Inputs are prepared separately before the selected combination method is applied.'],
     ['allow-mixed-temperature', 'mixed-temperature acknowledgement', 'The converter normally refuses mean temperatures differing by more than 1 K. Check this only after reviewing sample/state compatibility. Instrument checks remain active. This is separate from the tighter 0.2 K suggestion rule.'],
   ];
   for (const [id, label, text] of controlHelp) {
@@ -565,21 +573,28 @@ function setupHelpAndTabs() {
     original.parentNode.insertBefore(wrapper, original); wrapper.append(original, helpButton(label, text));
   }
   byId('combine-suggestions').querySelector('h3').append(helpButton('suggested combinations', 'Complete scans with matching recorded settings and detector calibration are grouped only when the full spread of measured scan means is at most 0.2 K. Review sample identity and within-scan drift. Selecting a suggestion never converts.'));
-  byId('results-heading').append(helpButton('output files', 'GSAS and FullProf DAT are pattern exports. FullProf XYDATA uses INSTRM = 10; its INTER 1 1 0 0 header sets Interpol = 0 (no interpolation), with explicit angle, intensity and sigma columns; invalid bins are omitted and counted. CSV retains pre-formatting values; JSON records provenance, masks and policies. BT-1 inputs also produce prepared RAW. Correct independent mode can additionally export conditional covariance as NPZ.'));
+  byId('results-heading').append(helpButton('output files', 'GSAS and FullProf DAT are pattern exports. FullProf XYDATA uses INSTRM = 10; its INTER 1 1 0 0 header sets Interpol = 0 (no interpolation), with explicit angle, intensity and sigma columns; invalid bins are omitted and counted. CSV retains pre-formatting values; JSON records provenance, masks and policies. Summed combinations also provide a combined RAW; individual prepared BT-1 RAW files are listed separately. Correct independent mode can additionally export conditional covariance as NPZ.'));
 }
 setupHelpAndTabs();
 
-// Data-specific partial/mixed-temperature acknowledgements reset on page load.
-const prefFields = ['mode', 'uncertainty', 'method', 'covariance', 'combine-name'];
+// New work defaults to available prefixes and summed counts. Saved result options
+// retain their original meaning; the mixed-temperature acknowledgement still resets.
+const prefFields = ['mode', 'uncertainty', 'method', 'covariance', 'partial', 'combine-name', 'combine-method'];
 function reconcileOptions() {
-  if (byId('mode').value !== 'correct') { byId('partial').checked = false; byId('covariance').checked = false; }
+  if (byId('mode').value !== 'correct') byId('covariance').checked = false;
   if (byId('uncertainty').value === 'legacy-linear') byId('covariance').checked = false;
   byId('mode-description').textContent = byId('mode').value === 'correct' ?
     'Correct mode uses float64 and defaults to independent variance propagation. Fractional GSAS values are retained where representable.' :
     'Legacy mode uses the historical float32 operation order and defaults to linear sigma interpolation. GSAS output uses historical integer rounding.';
-  controls();
+  byId('combine-description').textContent = byId('combine-method').value === 'sum' ?
+    'Sum raw counts adds compatible detector counts and monitor exposure on the common aligned range before reduction. Unmatched starts and tails are trimmed; missing observations are masked. A combined RAW download preserves the summed detector counts.' :
+    'Weighted normalized estimates preserves the earlier method: detector estimates are combined by inverse variance and normalized to the first selected scan’s monitor. Legacy requires matching prepared grids. No summed RAW is produced.';
+  byId('quick-convert-help').textContent = byId('partial').checked ?
+    'Quick action: fetch the latest available NCNR scan and convert its recorded data, including an unfinished prefix. To process your current selection, use the conversion buttons below.' :
+    'Complete scans required: the quick action selects and converts the latest complete NCNR scan. Newer unfinished scans remain listed for review.';
+  renderSelection();
 }
-const preferences = loadPreferences();
+const preferences = conversionPreferences(loadPreferences());
 for (const id of prefFields) {
   const element = byId(id); const saved = preferences[id];
   if (element.type === 'checkbox' && typeof saved === 'boolean') element.checked = saved;
@@ -622,11 +637,11 @@ byId('ncnr-load').onclick = () => run(fetchNCNR);
 byId('quick-convert').onclick = () => run(async () => {
   const count = selectedScans().length;
   if (count > 1) {
-    status(`You have ${count} scans selected. Use “Combine ${count} selected scans” or “Convert ${count} separately” below. The quick action converts one latest complete scan; your selection and results have been preserved.`, true);
+    status(`You have ${count} scans selected. Use “Combine ${count} selected scans” or “Convert ${count} separately” below. The quick action converts one latest scan under the unfinished-scan setting; your selection and results have been preserved.`, true);
     return;
   }
   const loaded = await fetchNCNR();
-  if (!loaded.latestComplete) throw new Error('No complete scan is available in this experiment. Review the partial scans explicitly.');
+  if (!loaded.latest) throw new Error('No complete scan is available. Enable “Convert available data from unfinished scans” to use the latest recorded prefix.');
   await convertSelection(false);
 });
 byId('convert').onclick = () => run(() => convertSelection(false));
@@ -679,8 +694,8 @@ byId('example').onclick = () => run(async () => {
       if (previous.cutoffM4 !== scan.cutoffM4) scan.cached = notePersistence(await storage.putScan(scan));
     }
     for (const result of cached.results) results.set(result.id, { ...result, cached: true });
-    const complete = [...scans.values()].filter(scan => scan.record.header.complete === true).sort((a, b) => Date.parse(b.source?.dateModified || b.added) - Date.parse(a.source?.dateModified || a.added));
-    if (complete[0]) complete[0].selected = true;
+    const latest = latestScanForConversion(scans.values(), byId('partial').checked);
+    if (latest) latest.selected = true;
     renderScans(); renderResults();
     runtimeProbe = await request('probe'); runtimeReady = true;
     status(`Ready. Python and NumPy run in this browser${scans.size ? `; ${scans.size} saved input(s) restored` : ''}.`);

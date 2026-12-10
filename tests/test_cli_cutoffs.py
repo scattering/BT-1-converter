@@ -72,8 +72,8 @@ class InputCutoffCLITests(unittest.TestCase):
                     self.assertEqual(preparation['cutoff_m4_degrees'], 1)
 
     def test_two_correct_overrides_record_separate_cuts_and_change_low_angle_weight(self):
-        baseline = self.run_conversion('baseline', [self.a, self.b], '--cutoff', '1.35', '--combine', 'sum')
-        output = self.run_conversion('different', [self.a, self.b], '--cutoff', '1.6', '--combine', 'sum',
+        baseline = self.run_conversion('baseline', [self.a, self.b], '--cutoff', '1.35', '--combine', 'sum', '--combine-method', 'weighted')
+        output = self.run_conversion('different', [self.a, self.b], '--cutoff', '1.6', '--combine', 'sum', '--combine-method', 'weighted',
             '--input-cutoff', f'{self.a}=1.35', '--input-cutoff', f'{self.b}=1.45')
         record = self.record(output, 'sum')
         for index, (cutoff, removed) in enumerate(((1.35, 1), (1.45, 3))):
@@ -176,13 +176,13 @@ class InputCutoffCLITests(unittest.TestCase):
 
     def test_legacy_equal_prepared_grids_succeed_and_different_grids_fail_unpublished(self):
         global_cut = self.run_conversion('legacy-global', [self.a, self.b], '--mode', 'legacy',
-            '--combine', 'sum', '--cutoff', '1.35')
+            '--combine', 'sum', '--combine-method', 'weighted', '--cutoff', '1.35')
         equal = self.run_conversion('legacy-equal', [self.a, self.b], '--mode', 'legacy',
-            '--combine', 'sum', '--input-cutoff', f'{self.a}=1.35', '--input-cutoff', f'{self.b}=1.35')
+            '--combine', 'sum', '--combine-method', 'weighted', '--input-cutoff', f'{self.a}=1.35', '--input-cutoff', f'{self.b}=1.35')
         self.assert_products_equal(global_cut, equal, ['a', 'b', 'sum'])
         output = self.root/'legacy-different'
         code, _, error = self.invoke('convert', self.a, self.b, '--out-dir', output,
-            '--mode', 'legacy', '--combine', 'sum', '--input-cutoff', f'{self.a}=1.35',
+            '--mode', 'legacy', '--combine', 'sum', '--combine-method', 'weighted', '--input-cutoff', f'{self.a}=1.35',
             '--input-cutoff', f'{self.b}=1.45')
         self.assertEqual(code, 2, error)
         self.assertIn('identical per-detector grids', error)

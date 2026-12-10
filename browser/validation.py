@@ -87,11 +87,12 @@ def case_specs(root):
         ('correct-legacy-sigma', ['controlled.raw'], ['--uncertainty', 'legacy-linear']),
         ('correct-nearest', ['controlled.raw'], ['--method', 'nearest']),
         ('legacy-nearest', ['controlled.raw'], ['--mode', 'legacy', '--method', 'nearest']),
-        ('correct-combine', ['controlled.raw', 'second.raw'], ['--combine', 'combined', '--covariance']),
-        ('legacy-combine', ['controlled.raw', 'second.raw'], ['--mode', 'legacy', '--combine', 'combined']),
+        ('correct-combine', ['controlled.raw', 'second.raw'], ['--combine', 'combined', '--combine-method', 'weighted', '--covariance']),
+        ('legacy-combine', ['controlled.raw', 'second.raw'], ['--mode', 'legacy', '--combine', 'combined', '--combine-method', 'weighted']),
         ('correct-bt1', ['complete.bt1'], ['--cutoff', '1.326', '--keep-detector1', '--covariance']),
         ('legacy-bt1', ['complete.bt1'], ['--mode', 'legacy', '--cutoff', '1.326', '--keep-detector1']),
-        ('correct-partial', ['partial.bt1'], ['--allow-partial', '--keep-detector1', '--covariance']),
+        ('correct-partial', ['partial.bt1'], ['--keep-detector1', '--covariance']),
+        ('legacy-partial', ['partial.bt1'], ['--mode', 'legacy', '--keep-detector1']),
     ]
     if (source/'Mn5Si001.bt1').exists():
         specifications.extend([
@@ -99,6 +100,9 @@ def case_specs(root):
             ('real-legacy', ['Mn5Si001.bt1'], ['--mode', 'legacy']),
             ('real-correct-combine', ['Mn5Si001.bt1', 'Mn5Si002.bt1'], ['--combine', 'real_combined', '--covariance']),
             ('real-legacy-combine', ['Mn5Si001.bt1', 'Mn5Si002.bt1'], ['--combine', 'real_combined', '--mode', 'legacy']),
+            ('real-correct-weighted', ['Mn5Si001.bt1', 'Mn5Si002.bt1'], ['--combine', 'real_weighted', '--combine-method', 'weighted']),
+            ('real-legacy-weighted', ['Mn5Si001.bt1', 'Mn5Si002.bt1'], ['--combine', 'real_weighted', '--combine-method', 'weighted', '--mode', 'legacy']),
+            ('real-legacy-sum-cutoffs', ['Mn5Si001.bt1', 'Mn5Si002.bt1'], ['--combine', 'sum_cutoffs', '--mode', 'legacy', '--input-cutoff', str(source/'Mn5Si002.bt1')+'=1.9']),
         ])
     return specifications
 
@@ -233,8 +237,9 @@ def run_validation(root, expected=None, publication_context=None):
         report['passed'] = report['passed'] and item['passed']
     bad_cases = [
         ('malformed', ['malformed.bt1'], [], 'Missing or irregular angle'),
-        ('partial-refused', ['partial.bt1'], [], 'Incomplete'),
-        ('legacy-partial-refused', ['partial.bt1'], ['--mode', 'legacy', '--allow-partial'], 'complete'),
+        ('partial-refused', ['partial.bt1'], ['--require-complete'], 'Incomplete'),
+        ('legacy-partial-refused', ['partial.bt1'], ['--mode', 'legacy', '--require-complete'], 'Incomplete'),
+        ('unverified-raw-sum-refused', ['controlled.raw', 'second.raw'], ['--combine', 'unverified_sum'], 'cannot verify'),
         ('empty-observations', ['empty.raw'], [], 'valid'),
         ('duplicate-input', ['controlled.raw', 'controlled.raw'], ['--combine', 'duplicate'], 'same input'),
     ]
