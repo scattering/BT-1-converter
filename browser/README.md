@@ -7,6 +7,65 @@ local validation harness with a separate static build for GitHub Pages. The scie
 unchanged in its preparation/reduction algorithms; the CLI accepts per-input
 cutoff settings and `browser/adapter.py` handles the worker's publication boundary.
 
+## Explore pattern
+
+**Explore pattern** is a separate tab, available while the conversion runtime is
+loading. Open a saved conversion with its **Explore pattern** button, or import
+reduced CSV, XY/XYE, FullProf XYDATA (`INTER 1 1 0 0`) or GSAS CONST ESD patterns.
+Raw detector-bank `.bt1` and `.raw` files need conversion in Workspace first.
+Saved conversions use their CSV values and wavelength from the matching JSON
+metadata; GSAS imports retain serialized values. Import coordinates are 2θ in
+degrees. Unsupported GSAS variants are rejected explicitly.
+
+Enter a Hermann–Mauguin symbol or international number 1–230, then choose the
+setting and edit the cell. The initial P1/5 Å cell is only a starting point.
+Symmetry constrains equivalent edges and fixed angles; monoclinic unique axes,
+rhombohedral versus hexagonal axes and origin choices are explicit. Wavelength
+must match the measured data when comparing in 2θ. Axis controls also show d
+spacing and Q = 2π/d. Plot display choices do not modify stored intensities.
+
+Select up to four measured patterns for comparison. Zoom/pan controls, clickable
+HKLs and linear/square-root/log intensity views aid inspection. Nonpositive
+values that cannot be represented by the selected transform are omitted from
+the display only. Explicit zero-weight gaps break the trace; unusually large
+coordinate intervals in imported data also break it as a labeled drawing
+inference. No observations or uncertainties are inserted. Recorded wavelengths
+stay with their measured patterns when using d/Q; patterns without wavelength
+metadata use the editable calculation wavelength, with a visible note.
+
+**Reflection CSV** downloads all calculated families, even when the table or
+plot limits how many are displayed. **Plot SVG** exports the current view and
+**Save cell settings** records the chosen symmetry, cell and display settings
+as JSON. Cell/display preferences persist in localStorage independently of
+conversion settings; manually imported patterns remain in memory for this tab.
+
+Calculated ticks show reflection positions and HKLs, including general-position
+systematic absences from the full symmetry operations. Multiplicity includes
+Friedel pairs; accidentally coincident inequivalent families remain separate.
+The overlay does **not** predict intensity, identify a phase, refine a cell or
+model magnetic order. Atomic positions can cause additional cancellations: for
+example, Fd-3m allows 222 generally, even though an ideal diamond structure can
+cancel it. This is a manual indexing aid, not an atomic-structure calculation.
+
+The viewer runs independently of the Python reduction worker. Symmetry data are
+bundled locally from spglib 2.7.0 (BSD-3-Clause, distributed with attribution),
+covering all 230 types and 530 Hall settings. `tools/generate_space_groups.py`
+reproduces them and verifies operations and absences against Gemmi 0.7.4; these
+are development dependencies only. Reflection enumeration uses a reciprocal
+metric and conservative complete bounds, and rejects excessive work rather
+than silently truncating a pattern. Neither converter mode gains a new runtime
+backend or dependency.
+
+Validation on December 10, 2026: the actual JavaScript implementation matched
+Gemmi on 385,840 absence decisions and 51,334 complete reflection-family
+comparisons across all 530 settings, including positions and multiplicities.
+The report is `artifacts/explorer-science.json`. Native conversion regression
+tests also passed (162 tests, no skips), along with 39 browser Python tests.
+All 59 JavaScript tests passed. Live browser checks covered Craig's saved
+pattern, lattice edits, absences, invalid-input recovery, file imports and
+downloaded CSV/SVG/JSON exports. A new browser conversion also completed and
+appeared in the explorer. UI evidence is `artifacts/explorer-ui-20261210.json`.
+
 ## Installed runtime and provenance
 
 The pinned installation is **Pyodide 314.0.7**, **Python 3.14.2**, and

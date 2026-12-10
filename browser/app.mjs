@@ -4,12 +4,27 @@ import { openStorage, loadPreferences, savePreferences } from './storage.mjs';
 import { proposeGroups } from './compatibility.mjs';
 import { cutoffGroupWarnings, fileForConversion, formatCutoffM4, isCutoffEligible, parseCutoffM4, planCutoffBatch, withDefaultCutoff } from './cutoffs.mjs';
 import { conversionPreferences, downloadGroups, latestScanForConversion, partialScanDescription, savedCombinationMethod, savedLegacyFlags, validateCombinationSelection } from './conversion-options.mjs';
+import { createExplorer } from './explorer.mjs';
+import { patternsFromResult } from './pattern-data.mjs';
 
 const byId = id => document.getElementById(id);
 const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
 const pending = new Map();
 const scans = new Map();
 const results = new Map();
+const patternCache = new WeakMap();
+const explorer = createExplorer(byId('explore-panel'), { getPatterns: async () => {
+  const patterns = [];
+  const warnings = [];
+  for (const result of [...results.values()].sort((a, b) => b.created.localeCompare(a.created))) {
+    if (!patternCache.has(result)) patternCache.set(result, patternsFromResult(result));
+    try { patterns.push(...await patternCache.get(result)); }
+    catch (error) { warnings.push(`${result.inputs.map(input => input.name).join(', ')}: ${error.message}`); }
+  }
+  patterns.warnings = warnings;
+  return patterns;
+} });
+let openExplorer = () => {};
 const blobURLs = [];
 const cutoffDrafts = new Map();
 let sequence = 0;
@@ -63,7 +78,7 @@ function currentOptions(combine = false) {
   };
 }
 function controls() {
-  for (const element of document.querySelectorAll('button:not([data-navigation]):not([data-help]),input,select')) element.disabled = busy;
+  for (const element of byId('workspace-panel').querySelectorAll('button:not([data-navigation]):not([data-help]),input,select')) element.disabled = busy;
   const selected = selectedScans();
   for (const id of ['ncnr-load', 'quick-convert', 'files', 'validate', 'probe', 'diagnostics', 'example']) byId(id).disabled = busy || !runtimeReady;
   byId('convert').disabled = busy || !runtimeReady || !selected.length;
@@ -302,7 +317,10 @@ function renderResults() {
     const remove = document.createElement('button'); remove.className = 'ghost danger'; remove.textContent = 'Remove';
     remove.setAttribute('aria-label', `Remove conversion from ${formatEasternDate(result.created)}`);
     remove.onclick = () => run(async () => { const outcome = await storage.removeResult(result.id); if (!outcome.persisted && result.cached) throw new Error(outcome.error); results.delete(result.id); renderResults(); storageSummary(); });
-    head.append(titleBlock, remove);
+    const explore = document.createElement('button'); explore.textContent = 'Explore pattern'; explore.dataset.navigation = '';
+    explore.onclick = () => openExplorer(result.id);
+    const actions = document.createElement('div'); actions.className = 'toolbar'; actions.append(explore, remove);
+    head.append(titleBlock, actions);
     const summary = document.createElement('p'); summary.className = 'result-summary';
     summary.textContent = result.summaries.map(item => `${item.name}: ${item.valid_points} valid points, ${item.gsas_banks} uniform bank(s)`).join(' · ');
     article.append(head, summary);
@@ -384,6 +402,7 @@ function renderResults() {
     container.append(article);
   }
   byId('result-count').textContent = `${results.size} conversion${results.size === 1 ? '' : 's'}`;
+  explorer.refreshPatterns();
   storageSummary(); controls();
 }
 function safeName(name) {
@@ -525,7 +544,7 @@ function helpButton(label, description) {
   return button;
 }
 function setupHelpAndTabs() {
-  const tabs = [byId('tab-workspace'), byId('tab-documentation')];
+  const tabs = [byId('tab-workspace'), byId('tab-explore'), byId('tab-documentation')];
   function selectTab(tab, focus = false, updateURL = true) {
     closeTooltip();
     for (const candidate of tabs) {
@@ -534,8 +553,10 @@ function setupHelpAndTabs() {
       byId(candidate.getAttribute('aria-controls')).hidden = !selected;
     }
     if (focus) tab.focus();
-    if (updateURL) history.replaceState(null, '', `${location.pathname}${location.search}#${tab === tabs[1] ? 'documentation' : 'workspace'}`);
+    if (tab.id === 'tab-explore') explorer.activate();
+    if (updateURL) history.replaceState(null, '', `${location.pathname}${location.search}#${tab.id.slice(4)}`);
   }
+  openExplorer = resultId => { selectTab(byId('tab-explore')); explorer.activate({ resultId }); };
   for (const [index, tab] of tabs.entries()) {
     tab.addEventListener('click', () => selectTab(tab));
     tab.addEventListener('keydown', event => {
@@ -547,9 +568,10 @@ function setupHelpAndTabs() {
       if (next !== undefined) { event.preventDefault(); selectTab(tabs[next], true); }
     });
   }
-  selectTab(location.hash === '#documentation' ? tabs[1] : tabs[0], false, false);
+  const tabForHash = () => tabs.find(tab => `#${tab.id.slice(4)}` === location.hash) || tabs[0];
+  selectTab(tabForHash(), false, false);
   window.addEventListener('hashchange', () => {
-    if (location.hash === '#documentation' || location.hash === '#workspace') selectTab(location.hash === '#documentation' ? tabs[1] : tabs[0], false, false);
+    selectTab(tabForHash(), false, false);
   });
   document.addEventListener('keydown', event => { if (event.key === 'Escape' && activeTooltip) { event.preventDefault(); closeTooltip(); } });
   document.addEventListener('pointerdown', event => { if (activeTooltip && !activeTooltip.button.contains(event.target) && !activeTooltip.tip.contains(event.target)) closeTooltip(); });

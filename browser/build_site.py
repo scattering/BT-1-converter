@@ -13,7 +13,10 @@ from install_runtime import ROOT, VERSION
 
 MARKER = ".bt1-site-build"
 APP_FILES = ("index.html", "app.mjs", "ncnr.mjs", "storage.mjs", "compatibility.mjs",
-             "cutoffs.mjs", "conversion-options.mjs", "worker.mjs")
+             "cutoffs.mjs", "conversion-options.mjs", "worker.mjs", "explorer.mjs",
+             "explorer.css", "pattern-data.mjs", "crystallography.mjs",
+             "explorer-worker.mjs", "space-groups.mjs", "space-groups.LICENSE.txt",
+             "space-groups.PROVENANCE.txt")
 RUNTIME_SUFFIXES = {".js", ".mjs", ".wasm", ".json", ".zip", ".whl"}
 CONFIG = {
     "runtimeURL": "./pyodide/",

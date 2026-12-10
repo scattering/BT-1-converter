@@ -1,0 +1,63 @@
+BT-1 Explorer symmetry data and reflection calculation
+======================================================
+
+The bundled space-groups.mjs contains all 530 Hall settings of the 230
+crystallographic space-group types, generated from spglib 2.7.0:
+https://github.com/spglib/spglib/tree/v2.7.0
+https://spglib.readthedocs.io/en/stable/api/python-api.html
+spglib data is redistributed under BSD-3-Clause; see space-groups.LICENSE.txt.
+
+Real-space operations are x' = R x + t. Each flat operation stores nine
+row-major integer rotation entries followed by three translation numerators
+with denominator 24. No remote data or crystallography package is loaded by
+the browser. All supplied Hall settings are supported explicitly.
+
+Bare International Tables numbers and ambiguous short Hermann-Mauguin symbols
+select the lowest Hall number of the type. This means origin choice 1 where
+there are two origins, monoclinic b-axis/cell choice 1 for conventional short
+symbols, and hexagonal H axes for rhombohedral groups. Full alternative symbols
+can select other axis settings. A choice suffix (e.g. R -3 m:R or 227:2), or
+hall:N, selects an explicit setting. The UI displays the resolved setting.
+Origin choice affects coordinates but not reflection positions or absences.
+
+Cell constraints match the stated setting. Rhombohedral R axes require
+a=b=c and alpha=beta=gamma; H axes require a=b, alpha=beta=90, gamma=120.
+Monoclinic settings retain only their unique-axis angle. Other conventional
+crystal-system metric constraints are enforced. Impossible or nearly singular
+metrics are rejected, as are excessive enumeration requests.
+
+General-position systematic absences are determined from the full operations:
+for each operation leaving R-transpose h = h, the phase h dot t must be an
+integer. This includes centering, screw and glide conditions. Translation
+phases use exact integer arithmetic modulo 24. Symmetry orbits plus Friedel
+pairs define the multiplicity. Coincident but inequivalent reflection families
+remain separate; multiplicity is not intensity.
+
+The reciprocal metric gives d. Q=2*pi/d and 2theta=2*asin(lambda/(2*d)).
+Enumeration bounds follow |h| <= a/d_min, |k| <= b/d_min, |l| <= c/d_min
+from Cauchy-Schwarz, including skew cells. Requests exceeding 300,000 integer
+candidates or 20,000 returned families fail with an explicit message; results
+are never silently truncated. Calculations run in a dedicated browser worker.
+
+These are positions and general space-group absences only. Atomic coordinates,
+occupancies, scattering lengths, texture, magnetic ordering and instrument
+profiles are not supplied; therefore intensities and atom-dependent extinctions
+are not predicted. For example Fd-3m permits 222 in general, while the diamond
+atomic motif cancels it. This is a manual interpretation aid, not automatic
+phase identification, indexing, structure solution or refinement.
+
+Reproduction and independent validation (development tools only):
+  spglib==2.7.0, gemmi==0.7.4, NumPy, Python and Node
+  python tools/generate_space_groups.py
+  node --test browser/test_crystallography.mjs
+  python tools/validate_crystallography.py --output artifacts/explorer-science.json
+
+The generator compares every operation set to Gemmi's independent Hall-symbol
+implementation and checks all 385,840 nonzero HKL cases in [-4,4]^3 over the
+530 settings. The differential validator separately executes the actual JS
+absence code on the same grid and compares full pattern calculations against
+Gemmi UnitCell and GroupOps, including every setting's metric invariance,
+positions, completeness, multiplicities and absences. Gemmi is used only as an
+offline test oracle and is not bundled or required at runtime.
+https://github.com/project-gemmi/gemmi/tree/v0.7.4
+https://project-gemmi.github.io/python-api/gemmi.GroupOps.html
