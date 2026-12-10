@@ -35,17 +35,63 @@ metadata use the editable calculation wavelength, with a visible note.
 
 **Reflection CSV** downloads all calculated families, even when the table or
 plot limits how many are displayed. **Plot SVG** exports the current view and
-**Save cell settings** records the chosen symmetry, cell and display settings
-as JSON. Cell/display preferences persist in localStorage independently of
-conversion settings; manually imported patterns remain in memory for this tab.
+**Save workspace** records phases, peak assignments, wavelength provenance and
+display settings as JSON. **Load workspace** validates and restores that state;
+it also accepts earlier single-cell JSON exports. Measured arrays are not in
+the JSON: reimport the corresponding pattern files when needed. Explorer state
+persists in localStorage independently of conversion settings; manually imported
+patterns remain in memory for this tab.
 
 Calculated ticks show reflection positions and HKLs, including general-position
 systematic absences from the full symmetry operations. Multiplicity includes
 Friedel pairs; accidentally coincident inequivalent families remain separate.
-The overlay does **not** predict intensity, identify a phase, refine a cell or
-model magnetic order. Atomic positions can cause additional cancellations: for
+The overlay does **not** predict intensity, identify a phase or model magnetic
+order. Atomic positions can cause additional cancellations: for
 example, Fd-3m allows 222 generally, even though an ideal diamond structure can
 cancel it. This is a manual indexing aid, not an atomic-structure calculation.
+
+### Phases and CIF import
+
+Keep several candidate phases in the explorer and choose an active phase for
+editing. Each phase has its own name, color, visibility, space-group setting and
+unit cell. Visible phases have separate labeled reflection rows on the plot;
+the reflection table follows the active phase. Up to eight phases are supported.
+
+Import a local CIF to add cells and symmetry from its data blocks. Atomic
+coordinates are not used to predict intensities. CIF wavelengths do not replace
+the measurement wavelength. Numeric standard uncertainties in cell values are
+recognized, but do not become fit weights. Recognized symmetry-operation loops
+identify the matching bundled setting; conflicting or unsupported metadata and
+cells inconsistent with their stated symmetry are rejected. Per-block errors
+let valid phases from the same file remain usable. Review any setting-choice
+warnings, especially files specifying only an international number.
+
+### Pick peaks, assign HKLs and fit a cell
+
+Choose a measured pattern as the pick source, then pick near a peak or enter its
+observed 2θ. The picker snaps to a recorded local maximum within the search
+window; it does not fit a peak profile or infer a sub-bin center. Gaps and invalid
+observations are excluded. Assign the peak to the active phase and enter its
+HKL, or choose an allowed calculated reflection. Review assignments individually:
+overlapping peaks, magnetic scattering and an incorrect phase can make a
+plausible assignment wrong.
+
+Preview a lattice fit using selected assignments for the active phase. The
+wavelength is fixed; the fit solves a symmetry-constrained reciprocal metric by
+least squares in **1/d²**, then reports the candidate cell, initial/final angular
+RMS and per-peak residuals. Supply enough independent reflections to constrain
+every free metric parameter. A rank-deficient fit, impossible cell or forbidden
+assignment fails explicitly. A just-determined fit has no redundant observations
+to check the assignments.
+
+Without angular uncertainties, observations have equal weight in 1/d². Optional
+σ(2θ) values are propagated to that coordinate; intensity uncertainties are not
+peak-position uncertainties. No cell error bars, instrumental zero shift,
+displacement or profile parameters are inferred. Interpolated or overlapping
+peaks can be correlated, which this fit does not model. Applying a successful
+preview updates that phase's cell only; source patterns and conversion results
+remain unchanged. Edits invalidate the preview so an obsolete fit cannot be
+applied.
 
 The viewer runs independently of the Python reduction worker. Symmetry data are
 bundled locally from spglib 2.7.0 (BSD-3-Clause, distributed with attribution),
@@ -56,7 +102,7 @@ metric and conservative complete bounds, and rejects excessive work rather
 than silently truncating a pattern. Neither converter mode gains a new runtime
 backend or dependency.
 
-Validation on December 10, 2026: the actual JavaScript implementation matched
+Initial viewer validation on December 10, 2026: the JavaScript implementation matched
 Gemmi on 385,840 absence decisions and 51,334 complete reflection-family
 comparisons across all 530 settings, including positions and multiplicities.
 The report is `artifacts/explorer-science.json`. Native conversion regression
@@ -65,6 +111,25 @@ All 59 JavaScript tests passed. Live browser checks covered Craig's saved
 pattern, lattice edits, absences, invalid-input recovery, file imports and
 downloaded CSV/SVG/JSON exports. A new browser conversion also completed and
 appeared in the explorer. UI evidence is `artifacts/explorer-ui-20261210.json`.
+
+The indexing/CIF extension passed 102 JavaScript tests, 162 native conversion
+tests (no skips), and 39 browser Python tests. Independent NumPy SVD/least-squares
+fits using Gemmi-derived invariant metrics matched all 530 settings and 15,556
+positions (maximum cell discrepancy 2.42e-13). Gemmi-generated CIFs covering all
+530 settings and 7,388 operations imported with exact cell preservation.
+Reproduce these checks with `tools/validate_indexing.py` and
+`tools/validate_cif.py`; reports are `artifacts/indexing-oracle.json` and
+`artifacts/explorer-cif-validation.json`.
+
+The live browser imported two CIF phases and a synthetic FCC pattern, picked
+recorded maxima directly and through the angle control, assigned HKLs, previewed
+and applied a cell fit, rejected forbidden/mixed-wavelength assignments, and
+restored saved picks after same-file reimport. Five 0.02°-sampled peaks recovered
+a=3.615128141935339 Å from a pattern generated at 3.615 Å; angular RMS was
+0.00526278°. The applied/exported cell exactly matched the preview, while the
+other phase was unchanged. Downloaded assignment residuals, all-phase reflection
+CSV, workspace JSON and visible-phase SVG were inspected. Evidence is under
+`artifacts/indexing-ui-20261210/`.
 
 ## Installed runtime and provenance
 

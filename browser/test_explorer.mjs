@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { axisValue, inverseAxis, intensityValue, patternSegments } from './explorer.mjs';
+import { axisValue, inverseAxis, intensityValue, patternSegments, validateExplorerWorkspace } from './explorer.mjs';
 import { parsePattern } from './pattern-data.mjs';
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
@@ -57,4 +57,85 @@ test('known pattern wavelengths remain independent of the calculation override o
   const unknown = { ...pattern, wavelength: null };
   close(patternSegments(unknown, { axis: 'd', wavelength: 1 })[0][0][0], 1);
   close(patternSegments(unknown, { axis: 'q', wavelength: 1 })[0][0][0], 2 * Math.PI);
+});
+
+const workspace = () => ({
+  schema: 'bt1-pattern-explorer-v2', activePhaseId: 'fcc',
+  phases: [{ id: 'fcc', name: 'Candidate FCC', spaceGroup: 'F m -3 m', cell: [3.6,3.6,3.6,90,90,90], color: '#12666a', visible: true }],
+  assignments: [{ id: 'peak-1', phaseId: 'fcc', twoTheta: 43.32, hkl: [1,1,1], sigmaTwoTheta: null,
+    wavelength: 1.5406, patternId: 'result:pattern.csv', patternName: 'pattern.csv', use: true,
+    method: 'measured-local-maximum', assumedWavelength: false }],
+  settings: { wavelength: 1.5406, minTwoTheta: 10, maxTwoTheta: 160, axis: 'q', scale: 'log', includeForbidden: false },
+});
+
+test('workspace round-trip retains phase, peak, wavelength and fit-selection provenance', () => {
+  const source = workspace();
+  source.phases.push({id:'bcc',name:'Second phase',spaceGroup:229,cell:[2.86,2.86,2.86,90,90,90],color:'#b45337',visible:false});
+  source.phases[0].source={file:'cell.cif',block:'fcc',spaceGroupResolution:'operations',
+    originalCell:[3.6,3.6,3.6,90,90,90],cellTokens:['3.60(2)','3.60(2)','3.60(2)','90','90','90'],untrustedField:'ignored'};
+  const restored=validateExplorerWorkspace(JSON.parse(JSON.stringify(source)));
+  assert.equal(restored.phases[0].spaceGroup,'hall:523');
+  assert.equal(restored.activePhaseId,'fcc');
+  assert.equal(restored.phases[1].visible,false);
+  assert.deepEqual(restored.assignments,source.assignments);
+  assert.equal(restored.settings.axis,'q');
+  assert.equal(restored.settings.wavelength,1.5406);
+  assert.equal(restored.phases[0].source.untrustedField,undefined);
+  assert.deepEqual(restored.phases[0].source.originalCell,source.phases[0].source.originalCell);
+  assert.deepEqual(restored.phases[0].source.cellTokens,source.phases[0].source.cellTokens);
+  assert.deepEqual(validateExplorerWorkspace(restored),restored);
+});
+
+test('workspace validation neither mutates nor retains mutable cell/HKL input references', () => {
+  const source=workspace(), before=JSON.stringify(source);
+  const restored=validateExplorerWorkspace(source);
+  assert.equal(JSON.stringify(source),before);
+  restored.phases[0].cell[0]=4;
+  restored.assignments[0].hkl[0]=3;
+  assert.equal(source.phases[0].cell[0],3.6);
+  assert.deepEqual(source.assignments[0].hkl,[1,1,1]);
+});
+
+test('old single-cell exports migrate to an explicit phase without inventing peak assignments', () => {
+  const restored=validateExplorerWorkspace({schema:'bt1-pattern-explorer-v1',spaceGroup:'R -3 m:R',
+    cell:[4.3,4.3,4.3,73,73,73],wavelength:2.0777,minTwoTheta:5,maxTwoTheta:160,axis:'d',scale:'sqrt',includeForbidden:true});
+  assert.equal(restored.schema,'bt1-pattern-explorer-v2');
+  assert.equal(restored.phases[0].spaceGroup,'hall:459');
+  assert.deepEqual(restored.phases[0].cell,[4.3,4.3,4.3,73,73,73]);
+  assert.deepEqual(restored.assignments,[]);
+  assert.equal(restored.settings.includeForbidden,true);
+});
+
+test('workspace import rejects incompatible cells, dangling references and duplicate identifiers', () => {
+  for(const mutate of [
+    x=>{x.phases[0].cell[1]=3.7;},
+    x=>{x.phases[0].spaceGroup='not a space group';},
+    x=>{x.phases.push({...x.phases[0]});},
+    x=>{x.assignments[0].phaseId='missing';},
+    x=>{x.assignments.push({...x.assignments[0]});},
+    x=>{x.assignments[0].hkl=[0,0,0];},
+    x=>{x.assignments[0].hkl=[1.2,1,1];},
+    x=>{x.assignments[0].twoTheta=180;},
+    x=>{x.assignments[0].wavelength=0;},
+    x=>{x.assignments[0].sigmaTwoTheta=-1;},
+    x=>{x.assignments[0].patternId='';},
+  ]) {const source=workspace();mutate(source);assert.throws(()=>validateExplorerWorkspace(source));}
+});
+
+test('workspace import enforces bounds, finite settings and typed fit-selection flags', () => {
+  for(const mutate of [
+    x=>{x.schema='unknown';},
+    x=>{x.phases=[];},
+    x=>{x.phases=Array.from({length:9},(_,i)=>({...x.phases[0],id:`phase-${i}`}));},
+    x=>{x.assignments=Array.from({length:257},(_,i)=>({...x.assignments[0],id:`peak-${i}`}));},
+    x=>{x.phases[0].color='url(https://invalid.example)';},
+    x=>{x.settings.wavelength=NaN;},
+    x=>{x.settings.minTwoTheta=170;},
+    x=>{x.settings.axis='tof';},
+    x=>{x.settings='invalid';},
+    x=>{x.settings=[];},
+    x=>{x.settings.includeForbidden='false';},
+    x=>{x.assignments[0].use='false';},
+    x=>{x.phases[0].visible='false';},
+  ]) {const source=workspace();mutate(source);assert.throws(()=>validateExplorerWorkspace(source));}
 });

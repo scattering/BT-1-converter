@@ -20,9 +20,11 @@ and adds raw counts before reduction when scans are explicitly combined.
 The separate **Explore pattern** tab provides CMPR-style inspection of converted
 or imported patterns, with editable space groups and lattice parameters and
 calculated HKL position overlays. It uses all 230 space-group types, including
-530 settings and their systematic absences. This independent viewer does not
-change conversion results; its ticks predict positions, not intensities or phase
-identity. See [the explorer guide](browser/README.md#explore-pattern).
+530 settings and their systematic absences. Pick measured peaks, assign HKLs,
+preview a fitted lattice, or import CIF cells for multiple phase overlays.
+This independent viewer does not change conversion results; its ticks predict
+positions, not intensities or phase identity.
+See [the explorer guide](browser/README.md#explore-pattern).
 
 Both **correct** and **legacy** modes execute entirely in Python and NumPy. No
 compiler, Fortran executable, subprocess, network or authentication is used for

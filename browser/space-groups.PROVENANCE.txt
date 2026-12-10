@@ -43,8 +43,10 @@ These are positions and general space-group absences only. Atomic coordinates,
 occupancies, scattering lengths, texture, magnetic ordering and instrument
 profiles are not supplied; therefore intensities and atom-dependent extinctions
 are not predicted. For example Fd-3m permits 222 in general, while the diamond
-atomic motif cancels it. This is a manual interpretation aid, not automatic
-phase identification, indexing, structure solution or refinement.
+atomic motif cancels it. The reflection generator does not perform automatic
+phase identification, indexing or refinement. The separate indexing.mjs module
+fits a cell to user-assigned peak positions with wavelength and angle zero fixed;
+it does not infer atomic structure or perform profile refinement.
 
 Reproduction and independent validation (development tools only):
   spglib==2.7.0, gemmi==0.7.4, NumPy, Python and Node
