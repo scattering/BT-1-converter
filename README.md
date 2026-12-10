@@ -67,11 +67,24 @@ Legacy means the **official historical GFORMAT**, not the reciprocal-r expressio
 in the locally modified Box `gformat3.f` or the duplicated normalization in
 `powpref3.py`.
 
-The legacy profile defaults to omitted background offsets and count rescaling,
-matching the audited `gformat -or` workflow. Add `--legacy-background` and/or
-`--legacy-rescale` to select the corresponding historical operations. Bare
-historical GFORMAT enables both; choose both switches and `legacy-linear` to
-compare that profile. Absorption correction is outside this wrapper's scope.
+Legacy mode enables detector-background matching and final count rescaling by
+default, matching bare historical GFORMAT. Each operation can be disabled
+independently in the browser or CLI:
+
+| Legacy CLI settings | Original GFORMAT settings |
+|---|---|
+| No additional switches | No additional switches |
+| `--no-legacy-background` | `-o` |
+| `--no-legacy-rescale` | `-r` |
+| Both switches above | `-or` (the converter's previous default) |
+
+`--legacy-background` and `--legacy-rescale` remain explicit on switches.
+These switches apply only to legacy mode; correct mode remains the default
+conversion mode and is unchanged. For an original-Fortran comparison, retain
+legacy's default `legacy-linear` uncertainty and use the same preparation cutoff.
+The converter's M4 cutoff still defaults to 1 degree; original interactive
+PROPREP prompts with 3 degrees. Absorption correction is outside this wrapper's
+scope. JSON records the applied switches, detector offsets and rescale factor.
 
 ## Uniform-grid outputs
 

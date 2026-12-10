@@ -157,12 +157,13 @@ def _validate(datasets):
 
 
 def reduce_legacy(datasets, uncertainty='legacy-linear', method='interpolate',
-                  background=False, rescale=False) -> ReducedPattern:
+                  background=True, rescale=True) -> ReducedPattern:
     """Run historical GFORMAT policies entirely in Python.
 
     ``uncertainty`` independently chooses ``legacy-linear`` or ``independent``.
-    No background matching/count rescaling is performed unless explicitly
-    requested: defaults correspond to the historical ``-or`` flag profile.
+    Background matching and count rescaling are enabled by default, matching
+    GFORMAT without flags. Either can be disabled independently; disabling both
+    corresponds to the historical ``-or`` flag profile.
     Multiple datasets use the first monitor and the original summed-file loop.
     ``contributions`` counts accepted file/bank estimates (one interpolation or
     nearest observation each), not the number of contributing raw count rows.

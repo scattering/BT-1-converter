@@ -112,9 +112,13 @@ def _resolve_mode_options(args):
         args.endpoint = 'fortran'
         args.zero_count = 'fortran'
         args.uncertainty = args.uncertainty or 'legacy-linear'
+        if args.legacy_background is None:
+            args.legacy_background = True
+        if args.legacy_rescale is None:
+            args.legacy_rescale = True
     else:
-        if args.legacy_background or args.legacy_rescale:
-            raise ValueError('--legacy-background and --legacy-rescale require --mode legacy')
+        if args.legacy_background is not None or args.legacy_rescale is not None:
+            raise ValueError('--[no-]legacy-background and --[no-]legacy-rescale require --mode legacy')
         args.endpoint = args.endpoint or 'inclusive'
         args.zero_count = args.zero_count or 'one'
         args.uncertainty = args.uncertainty or 'independent'
@@ -405,8 +409,16 @@ def main(argv=None):
                       help='Default: raw one-count floor for correct mode, historical final sigma=1 for legacy')
     conv.add_argument('--gap-policy', choices=['uniform', 'split'], default='uniform',
                       help='Default: single uniform BANK with zero-weight holes; split is an opt-in correct-mode export')
-    conv.add_argument('--legacy-background', action='store_true', help='Enable historical detector-background offsets in legacy mode')
-    conv.add_argument('--legacy-rescale', action='store_true', help='Enable historical count rescaling in legacy mode')
+    background = conv.add_mutually_exclusive_group()
+    background.add_argument('--legacy-background', dest='legacy_background', action='store_true', default=None,
+                            help='Match detector backgrounds (legacy default; original GFORMAT default)')
+    background.add_argument('--no-legacy-background', dest='legacy_background', action='store_false',
+                            help='Disable legacy detector-background matching (GFORMAT -o)')
+    rescale = conv.add_mutually_exclusive_group()
+    rescale.add_argument('--legacy-rescale', dest='legacy_rescale', action='store_true', default=None,
+                         help='Rescale final counts (legacy default; original GFORMAT default)')
+    rescale.add_argument('--no-legacy-rescale', dest='legacy_rescale', action='store_false',
+                         help='Disable legacy final count rescaling (GFORMAT -r)')
     conv.add_argument('--covariance', action='store_true', help='Correct independent mode only: save sparse F with covariance = F @ F.T')
     conv.add_argument('--no-raw', action='store_true', help='Skip legacy RAW export (e.g. when its fixed widths cannot represent the input)')
     conv.add_argument('--instrument-file', type=Path, help='Copy and reference an existing user-supplied calibrated instrument file')

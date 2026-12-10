@@ -1,8 +1,51 @@
 # BT-1 reduction / Pyodide handoff
 
-Updated 2026-12-10 for Craig's partial-scan report and raw-count combination.
+Updated 2026-12-10 for legacy background/rescaling defaults, Craig's partial-scan
+report and raw-count combination.
 Earlier deployment evidence is retained below as historical evidence, not the
 current combination or partial-file policy.
+
+## Legacy background and rescaling defaults
+
+Legacy mode now enables both detector-background matching and final count
+rescaling by default, matching bare original GFORMAT. CLI switches
+`--no-legacy-background` and `--no-legacy-rescale` disable each independently
+(GFORMAT `-o` and `-r`); both off restores the prior `-or` profile. Existing
+positive switches remain supported. `reduce_legacy` has the same defaults.
+The numerical kernel was not changed. Correct remains the default conversion
+mode, with unchanged behavior and independently selectable uncertainty.
+
+The browser has two legacy-only checkboxes with help, persisted preferences and
+documentation. New conversions default to both on. Result cards show applied
+settings; older cached legacy results remain labelled off/off. The worker checks
+the requested flags against reduction metadata before offering downloads.
+The M4 cutoff still defaults to 1 degree; comparisons must explicitly match the
+PROPREP cutoff (its interactive prompt defaults to 3 degrees).
+
+This fixes a confirmed settings mismatch affecting background and scaling; it
+does not establish Craig's exact original command or output, which he has not
+provided. With matching settings, the actual 121/201-point email attachment
+and the complete same-name scan both match original Fortran exactly: cutoffs
+1 and 1.9 degrees times all four flag profiles give **16/16 declared GSAS
+comparisons** and **16/16 preparation comparisons**. Four correct-mode outputs
+remain byte-identical to the preceding diagnostic baseline.
+
+Evidence is in ignored `artifacts/legacy-defaults-20261210/`: `REPORT.txt`,
+`oracle/report.json`, `worker/report.json`, and `checks/`. Full native tests pass
+**162 with no skips**; browser Python helpers **39**, Node helpers **29**.
+The production worker in isolated Node/Pyodide passes **20 Craig cases**, with
+**80 RAW/CSV/GSAS/DAT downloads byte-identical** to native. The shared matrix
+passes all 22 conversions and 11 safety checks; 21 cases match exactly. The
+previously documented optional correct/legacy-linear sigma has a one-ULP
+difference, with identical GSAS. Portable Pyodide tests pass 115 with two
+external-fixture skips; Node-only publication/I/O adaptations are documented
+in the artifact report and do not alter production code.
+
+Live local in-app-browser checks cover Craig's partial file at cutoff 1.9 with
+all four checkbox combinations (3208 valid points each), new/historical result
+labels, independent opt-outs, mode switching, preference persistence after
+reload, a background-matching tooltip, and the Documentation tab. Numeric
+download byte comparisons come from the separate worker API checks above.
 
 ## December 10 fixes
 

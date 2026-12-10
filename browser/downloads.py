@@ -32,7 +32,8 @@ def _name(value: str) -> str:
 
 
 def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None,
-                     expected_cutoffs=None, expected_combination=None):
+                     expected_cutoffs=None, expected_combination=None,
+                     expected_legacy_flags=None):
     """Refuse missing/replaced inputs or outputs before offering any downloads.
 
     Provenance must identify every selected input, in normalization order, with
@@ -48,6 +49,11 @@ def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None,
     if expected_combination is not None and (
             combine_name is None or expected_combination not in ("sum", "weighted")):
         raise ValueError("Combination request must select sum or weighted for a combined result")
+    if expected_legacy_flags is not None and (
+            not isinstance(expected_legacy_flags, dict)
+            or set(expected_legacy_flags) != {"background", "rescale"}
+            or any(not isinstance(v, bool) for v in expected_legacy_flags.values())):
+        raise ValueError("Legacy request must contain boolean background and rescale settings")
     if expected_cutoffs is not None:
         bt1_paths = {str(p) for p in inputs if p.suffix.lower() == ".bt1"}
         if (not isinstance(expected_cutoffs, dict) or set(expected_cutoffs) != bt1_paths
@@ -71,6 +77,13 @@ def finalize_outputs(output_dir, input_paths, summaries, *, combine_name=None,
                           for source in record.get("inputs", [])]
         if actual_sources != expected_sources:
             raise ValueError(f"{name}: result does not include every selected input in order with matching hashes")
+        if expected_legacy_flags is not None:
+            reduction = record.get("reduction", {})
+            if (reduction.get("mode") != "legacy"
+                    or any(not isinstance(reduction.get(key), bool)
+                           or reduction[key] != value
+                           for key, value in expected_legacy_flags.items())):
+                raise ValueError(f"{name}: applied legacy background/rescale settings do not match the request")
         if expected_cutoffs is not None:
             for source in record["inputs"]:
                 if source["path"] in expected_cutoffs:

@@ -69,15 +69,28 @@ Nearest mode uses NINT ties away from zero and includes all valid samples.
 
 Contributions accumulate first by file within a detector, are normalized through
 historical reciprocal/square-root operations, then accumulate by detector on the
-master grid. The first/last detector define that grid. Optional historical
-background offsets use detector 20 as reference; optional count rescaling runs
-after the combined pattern is formed. Both are off by default to match the
-explicitly audited `-or` profile. Absorption is not implemented.
+master grid. The first/last detector define that grid. Historical background
+matching accumulates adjacent-detector offsets and uses detector 20 as the
+reference. Count rescaling runs after the combined pattern is formed. Both are
+enabled by default in legacy mode, matching bare original GFORMAT; their
+float32 arithmetic is unchanged. Disable them independently with
+`--no-legacy-background` (GFORMAT `-o`) or `--no-legacy-rescale` (GFORMAT `-r`).
+Both off reproduces the previously default, explicitly audited `-or` profile.
+Positive `--legacy-background` / `--legacy-rescale` switches remain supported.
+The public `reduce_legacy` API has the same defaults and accepts explicit
+`background=False` / `rescale=False`. JSON records actual settings, offsets and
+rescale factor. Correct mode and independently selected uncertainty policies
+are unchanged; absorption is not implemented.
 
 `prepare_legacy_bt1` reproduces PROPREP's float32/NINT cutoff, detector masks and
 RAW field quantization in Python. A non-grid cutoff is rounded to an input row,
 which can differ from correct mode's strict predicate. Both modes preserve
 original source arrays and acquisition metadata.
+
+Background/rescale defaults do not change preparation: the CLI/browser M4
+cutoff remains 1 degree, whereas original interactive PROPREP prompts with
+3 degrees. A differential comparison must use the same cutoff, input prefix,
+uncertainty and GFORMAT options.
 
 ## Combining acquisitions
 

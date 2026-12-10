@@ -70,7 +70,16 @@ Pyodide/NumPy and probes actual browser filesystem support. Then:
    scans** is explicitly selected.
 
 Correct mode is the default. Conditional covariance is available only with
-correct mode and independent uncertainty. **Convert available data from
+correct mode and independent uncertainty. Selecting legacy mode enables
+**Match detector backgrounds** and **Rescale counts** by default, matching
+bare original GFORMAT. Each checkbox can be turned off independently (equivalent
+to GFORMAT `-o` and `-r`, respectively), and preferences persist across reloads.
+The controls apply only in legacy mode. Results show the settings used for that
+conversion; older cached legacy results retain their historical off/off label.
+JSON includes applied settings, detector offsets and rescale factor. The worker
+verifies these settings against the request before exposing downloads.
+The M4 cutoff remains 1 degree by default; select the same cutoff as PROPREP
+when comparing results. **Convert available data from
 unfinished scans** is enabled by default in both modes. An unfinished file must
 contain a valid contiguous prefix; its partial label, recorded/planned point
 counts and warnings are retained. Turn this option off to require complete

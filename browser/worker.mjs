@@ -1,5 +1,5 @@
 import { CONFIG } from './runtime-config.mjs';
-import { conversionPolicyArgs } from './conversion-options.mjs';
+import { conversionPolicyArgs, legacyFlagsForConversion } from './conversion-options.mjs';
 
 const assetURL = (base, name = '') => new URL(name, new URL(base, import.meta.url)).href;
 const sourceHashes = {};
@@ -133,13 +133,15 @@ json.dumps({'code': code, 'stdout': out.getvalue(), 'stderr': err.getvalue()})
     py.globals.set('browser_combine_name_json', JSON.stringify(options.combine ? (options.combineName || 'combined') : null));
     py.globals.set('browser_cutoffs_json', JSON.stringify(cutoffs));
     py.globals.set('browser_combination_json', JSON.stringify(options.combine ? (options.combineMethod || 'sum') : null));
+    py.globals.set('browser_legacy_flags_json', JSON.stringify(legacyFlagsForConversion(options)));
     const summaries = JSON.parse(py.runPython(`
 import json
 from browser.downloads import finalize_outputs
 json.dumps(finalize_outputs(browser_outputs, json.loads(browser_inputs),
     json.loads(browser_summaries), combine_name=json.loads(browser_combine_name_json),
     expected_cutoffs=json.loads(browser_cutoffs_json),
-    expected_combination=json.loads(browser_combination_json)), allow_nan=False)
+    expected_combination=json.loads(browser_combination_json),
+    expected_legacy_flags=json.loads(browser_legacy_flags_json)), allow_nan=False)
 `));
     const downloads = py.FS.readdir(`${job}/outputs`).filter(n => n !== '.' && n !== '..').map(name => ({ name, bytes: py.FS.readFile(`${job}/outputs/${name}`) }));
     return { ...result, summaries, downloads };

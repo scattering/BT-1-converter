@@ -161,6 +161,55 @@ class DownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "matching hashes"):
             self.finalize([summary])
 
+    def test_each_legacy_profile_is_verified_before_export(self):
+        for background, rescale in ((True, True), (False, True), (True, False), (False, False)):
+            with self.subTest(background=background, rescale=rescale):
+                name = f"profile_{int(background)}_{int(rescale)}"
+                summary = self.pattern(name, self.inputs)
+                metadata = self.output / (name + ".json")
+                record = json.loads(metadata.read_text())
+                flags = {"background": background, "rescale": rescale}
+                record["reduction"] = {"mode": "legacy", **flags}
+                metadata.write_text(json.dumps(record))
+                protected = self.inputs + [self.output / (name + suffix) for suffix in (".gsas", ".csv")]
+                before = [p.read_bytes() for p in protected]
+                result = finalize_outputs(self.output, self.inputs, [summary],
+                                          combine_name=name, expected_legacy_flags=flags)
+                self.assertEqual(result[0]["fullprof"]["points"], 2)
+                self.assertEqual([p.read_bytes() for p in protected], before)
+
+    def test_wrong_or_missing_legacy_settings_block_entire_job(self):
+        flags = {"background": True, "rescale": True}
+        invalid = [{}, {"mode": "correct", **flags},
+                   {"mode": "legacy", "background": False, "rescale": True},
+                   {"mode": "legacy", "background": True, "rescale": False},
+                   {"mode": "legacy", "background": 1, "rescale": True}]
+        for reduction in invalid:
+            with self.subTest(reduction=reduction):
+                summaries = [self.pattern(p.stem, [p]) for p in self.inputs]
+                for i, p in enumerate(self.inputs):
+                    metadata = self.output / (p.stem + ".json")
+                    record = json.loads(metadata.read_text())
+                    record["reduction"] = {"mode": "legacy", **flags} if i == 0 else reduction
+                    metadata.write_text(json.dumps(record))
+                protected = self.inputs + list(self.output.iterdir())
+                before = [p.read_bytes() for p in protected]
+                with self.assertRaisesRegex(ValueError, "applied legacy background/rescale"):
+                    finalize_outputs(self.output, self.inputs, summaries, expected_legacy_flags=flags)
+                self.assertFalse(list(self.output.glob("*.dat")))
+                self.assertEqual([p.read_bytes() for p in protected], before)
+
+    def test_legacy_request_requires_exact_boolean_fields(self):
+        summary = self.pattern("combined", self.inputs)
+        invalid = [{}, [], {"background": True},
+                   {"background": True, "rescale": True, "other": False}]
+        invalid.extend({"background": value, "rescale": True} for value in (None, 1, "true"))
+        for flags in invalid:
+            with self.subTest(flags=flags), self.assertRaisesRegex(ValueError, "Legacy request"):
+                finalize_outputs(self.output, self.inputs, [summary],
+                                 combine_name="combined", expected_legacy_flags=flags)
+        self.assertFalse(list(self.output.glob("*.dat")))
+
     def test_missing_group_is_rejected_before_any_dat(self):
         summary = self.pattern("first", self.inputs[:1])
         with self.assertRaisesRegex(ValueError, "selected input groups"):

@@ -44,7 +44,25 @@ class LegacyKernelTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def reduce(self, datasets=None, **options):
+        # These analytical geometry/uncertainty cases deliberately isolate the
+        # original -or profile from detector offsets and final count scaling.
+        options.setdefault('background', False)
+        options.setdefault('rescale', False)
         return legacy.reduce_legacy([fixture()] if datasets is None else datasets, **options)
+
+    def test_public_defaults_enable_background_and_rescaling(self):
+        data = fixture()
+        for bank in data.banks:
+            bank.counts[:] = 100 + 20*bank.detector
+        default = legacy.reduce_legacy([data])
+        explicit = legacy.reduce_legacy([data], background=True, rescale=True)
+        for field in ('angles', 'intensity', 'sigma', 'valid', 'contributions'):
+            np.testing.assert_array_equal(getattr(default, field), getattr(explicit, field))
+        self.assertTrue(default.metadata['background'])
+        self.assertTrue(default.metadata['rescale'])
+        self.assertEqual(default.metadata['historical_flags'], [])
+        self.assertTrue(any(default.metadata['background_offsets']))
+        self.assertNotEqual(default.metadata['rescale_factor'], 1.)
 
     def test_import_and_reduction_need_no_external_tools(self):
         module = importlib.reload(legacy)

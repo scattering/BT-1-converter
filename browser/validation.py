@@ -83,6 +83,9 @@ def case_specs(root):
     specifications = [
         ('correct-covariance', ['controlled.raw'], ['--covariance']),
         ('legacy-default', ['controlled.raw'], ['--mode', 'legacy']),
+        ('legacy-no-background', ['controlled.raw'], ['--mode', 'legacy', '--no-legacy-background']),
+        ('legacy-no-rescale', ['controlled.raw'], ['--mode', 'legacy', '--no-legacy-rescale']),
+        ('legacy-both-off', ['controlled.raw'], ['--mode', 'legacy', '--no-legacy-background', '--no-legacy-rescale']),
         ('legacy-independent', ['controlled.raw'], ['--mode', 'legacy', '--uncertainty', 'independent']),
         ('correct-legacy-sigma', ['controlled.raw'], ['--uncertainty', 'legacy-linear']),
         ('correct-nearest', ['controlled.raw'], ['--method', 'nearest']),

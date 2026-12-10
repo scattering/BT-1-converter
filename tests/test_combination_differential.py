@@ -145,7 +145,8 @@ class CombinationDifferentialTests(unittest.TestCase):
     def python(self, directory, paths, *options, expected=0):
         output = directory/'python'
         arguments = ['convert', *map(str, paths), '--mode', 'legacy', '--uncertainty',
-                     'legacy-linear', '--out-dir', str(output), *map(str, options)]
+                     'legacy-linear', '--no-legacy-background', '--no-legacy-rescale',
+                     '--out-dir', str(output), *map(str, options)]
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             result = cli.main(arguments)

@@ -3,7 +3,7 @@ import { fetchLatestScans, formatEasternDate, LISTING } from './ncnr.mjs';
 import { openStorage, loadPreferences, savePreferences } from './storage.mjs';
 import { proposeGroups } from './compatibility.mjs';
 import { cutoffGroupWarnings, fileForConversion, formatCutoffM4, isCutoffEligible, parseCutoffM4, planCutoffBatch, withDefaultCutoff } from './cutoffs.mjs';
-import { conversionPreferences, downloadGroups, latestScanForConversion, partialScanDescription, savedCombinationMethod, validateCombinationSelection } from './conversion-options.mjs';
+import { conversionPreferences, downloadGroups, latestScanForConversion, partialScanDescription, savedCombinationMethod, savedLegacyFlags, validateCombinationSelection } from './conversion-options.mjs';
 
 const byId = id => document.getElementById(id);
 const worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
@@ -58,6 +58,7 @@ function currentOptions(combine = false) {
     mode: byId('mode').value, uncertainty: byId('uncertainty').value,
     method: byId('method').value, covariance: byId('covariance').checked,
     partial: byId('partial').checked, combine, combineName: byId('combine-name').value.trim(), combineMethod: byId('combine-method').value,
+    ...(byId('mode').value === 'legacy' ? { legacyBackground: byId('legacy-background').checked, legacyRescale: byId('legacy-rescale').checked } : {}),
     allowMixedTemperature: byId('allow-mixed-temperature').checked,
   };
 }
@@ -73,6 +74,7 @@ function controls() {
   byId('clear-storage').disabled = busy || (!scans.size && !results.size && !storageNotice);
   byId('covariance').disabled = busy || byId('mode').value !== 'correct' || byId('uncertainty').value === 'legacy-linear';
   byId('partial').disabled = busy;
+  for (const id of ['legacy-background', 'legacy-rescale']) byId(id).disabled = busy || byId('mode').value !== 'legacy';
   byId('validate').disabled ||= !CONFIG.validationURL;
   byId('example').disabled ||= !CONFIG.validationURL;
   byId('diagnostics').disabled ||= !CONFIG.testURL;
@@ -304,6 +306,15 @@ function renderResults() {
     const summary = document.createElement('p'); summary.className = 'result-summary';
     summary.textContent = result.summaries.map(item => `${item.name}: ${item.valid_points} valid points, ${item.gsas_banks} uniform bank(s)`).join(' · ');
     article.append(head, summary);
+    const legacy = savedLegacyFlags(result);
+    if (legacy) {
+      const settings = document.createElement('p'); settings.className = 'result-summary';
+      const state = value => value === null ? 'unknown' : value ? 'on' : 'off';
+      const historical = result.options.legacyBackground === undefined || result.options.legacyRescale === undefined;
+      settings.textContent = `${historical ? 'Historical legacy result' : 'Legacy settings'}: detector background matching ${state(legacy.background)}; count rescaling ${state(legacy.rescale)}.`;
+      if (legacy.background === null || legacy.rescale === null) settings.textContent += ' Consult the JSON metadata for unrecognized saved settings.';
+      article.append(settings);
+    }
     if (result.options.combine) {
       const provenance = document.createElement('p'); provenance.className = 'result-inputs';
       provenance.textContent = `Combined inputs: ${result.inputs.map(input => input.name).join(' + ')}`;
@@ -561,6 +572,8 @@ function setupHelpAndTabs() {
     ['mode', 'calculation mode', 'Correct uses float64 and enclosing measured intervals. Legacy preserves historical float32 arithmetic, snapping, masks and endpoints, then writes integer GSAS values. Both run in Python and NumPy.'],
     ['uncertainty', 'uncertainty policy', 'Independent propagation uses squared interpolation weights for variances. Legacy-linear interpolates sigma. This choice is separate from calculation mode; changing it does not change geometry or the float32/float64 precision.'],
     ['method', 'sampling method', 'Interpolate uses eligible neighbouring observations. Nearest assigns measured observations to nearest grid bins; overlaps can still be combined. Endpoint and mask rules depend on the selected mode.'],
+    ['legacy-background', 'legacy detector background matching', 'On by default in legacy mode, matching original GFORMAT: adjusts offsets between overlapping detectors using its historical background-matching procedure. Turn off to match GFORMAT -o. This setting does not apply in correct mode.'],
+    ['legacy-rescale', 'legacy count rescaling', 'On by default in legacy mode, matching original GFORMAT: applies the final scaling to both intensity and uncertainty. Turn off to match GFORMAT -r. It is independent of detector background matching and does not apply in correct mode.'],
     ['covariance', 'conditional covariance', 'Correct + independent only. The NPZ factor describes correlations from shared observations with observed variances and averaging weights held fixed. GSAS fitting does not automatically use it; monitor and calibration uncertainties are not included.'],
     ['partial', 'partial acquisition', 'On by default in both modes: convert a valid recorded prefix while retaining its recorded/planned count and Partial snapshot label. Turn off to require complete scans. Missing interior rows are never invented.'],
     ['combine-method', 'combination method', 'Sum raw counts adds compatible counts and monitor exposure on the common aligned range before reduction, and exports a summed RAW. Unmatched starts/tails are trimmed; missing observations are masked. Weighted combines normalized estimates by inverse variance using the first selected monitor. Saved historical results retain weighted semantics.'],
@@ -577,15 +590,16 @@ function setupHelpAndTabs() {
 }
 setupHelpAndTabs();
 
-// New work defaults to available prefixes and summed counts. Saved result options
+// New work defaults to available prefixes, summed counts and the Fortran legacy settings. Saved result options
 // retain their original meaning; the mixed-temperature acknowledgement still resets.
-const prefFields = ['mode', 'uncertainty', 'method', 'covariance', 'partial', 'combine-name', 'combine-method'];
+const prefFields = ['mode', 'uncertainty', 'method', 'covariance', 'partial', 'legacy-background', 'legacy-rescale', 'combine-name', 'combine-method'];
 function reconcileOptions() {
   if (byId('mode').value !== 'correct') byId('covariance').checked = false;
   if (byId('uncertainty').value === 'legacy-linear') byId('covariance').checked = false;
+  byId('legacy-options').hidden = byId('mode').value !== 'legacy';
   byId('mode-description').textContent = byId('mode').value === 'correct' ?
     'Correct mode uses float64 and defaults to independent variance propagation. Fractional GSAS values are retained where representable.' :
-    'Legacy mode uses the historical float32 operation order and defaults to linear sigma interpolation. GSAS output uses historical integer rounding.';
+    'Legacy mode uses the historical float32 operation order and defaults to linear sigma interpolation. GSAS output uses historical integer rounding. Background matching and count rescaling default to on, as in original GFORMAT; each can be turned off below.';
   byId('combine-description').textContent = byId('combine-method').value === 'sum' ?
     'Sum raw counts adds compatible detector counts and monitor exposure on the common aligned range before reduction. Unmatched starts and tails are trimmed; missing observations are masked. A combined RAW download preserves the summed detector counts.' :
     'Weighted normalized estimates preserves the earlier method: detector estimates are combined by inverse variance and normalized to the first selected scan’s monitor. Legacy requires matching prepared grids. No summed RAW is produced.';

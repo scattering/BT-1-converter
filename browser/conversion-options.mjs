@@ -6,18 +6,38 @@ export function conversionPreferences(saved = {}) {
   return { ...previous,
     partial: typeof previous.partial === 'boolean' ? previous.partial : true,
     'combine-method': ['sum', 'weighted'].includes(previous['combine-method']) ? previous['combine-method'] : DEFAULT_COMBINE_METHOD,
+    'legacy-background': typeof previous['legacy-background'] === 'boolean' ? previous['legacy-background'] : true,
+    'legacy-rescale': typeof previous['legacy-rescale'] === 'boolean' ? previous['legacy-rescale'] : true,
   };
+}
+
+export function legacyFlagsForConversion(options = {}) {
+  if (options.mode !== 'legacy') return null;
+  for (const key of ['legacyBackground', 'legacyRescale']) {
+    if (options[key] !== undefined && typeof options[key] !== 'boolean') throw new Error('Legacy background matching and count rescaling must each be on or off.');
+  }
+  return { background: options.legacyBackground ?? true, rescale: options.legacyRescale ?? true };
 }
 
 export function conversionPolicyArgs(options = {}) {
   if (options.partial !== undefined && typeof options.partial !== 'boolean') throw new Error('The unfinished-scan setting must be on or off.');
   const args = [options.partial === false ? '--require-complete' : '--allow-partial'];
+  const legacy = legacyFlagsForConversion(options);
+  if (legacy) args.push(legacy.background ? '--legacy-background' : '--no-legacy-background', legacy.rescale ? '--legacy-rescale' : '--no-legacy-rescale');
   if (options.combine) {
     const method = options.combineMethod ?? DEFAULT_COMBINE_METHOD;
     if (!['sum', 'weighted'].includes(method)) throw new Error('Choose sum raw counts or weighted combination.');
     args.push('--combine', options.combineName || 'combined', '--combine-method', method);
   }
   return args;
+}
+
+export function savedLegacyFlags(result) {
+  if (result.options?.mode !== 'legacy') return null;
+  // Before these controls existed, browser conversions always disabled both.
+  // Never apply new-conversion defaults to previously generated files.
+  const stored = key => result.options[key] === undefined ? false : typeof result.options[key] === 'boolean' ? result.options[key] : null;
+  return { background: stored('legacyBackground'), rescale: stored('legacyRescale') };
 }
 
 export function savedCombinationMethod(result) {

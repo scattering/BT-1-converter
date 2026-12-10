@@ -116,8 +116,9 @@ class PythonModeCLITests(unittest.TestCase):
         self.assertAlmostEqual(bank.sigma[0], 11.180, places=3)
         self.assert_preserved_and_python_only(output, record)
 
-    def test_legacy_default_uses_original_uncertainty_entirely_in_python(self):
-        output, record, csv, bank, _ = self.conversion('legacy-original', '--mode', 'legacy')
+    def test_legacy_uses_original_uncertainty_entirely_in_python(self):
+        output, record, csv, bank, _ = self.conversion('legacy-original', '--mode', 'legacy',
+            '--no-legacy-background', '--no-legacy-rescale')
         self.assertEqual(record['reduction']['mode'], 'legacy')
         self.assertEqual(record['reduction']['uncertainty'], 'legacy-linear')
         # Native-equivalent REAL arithmetic can move the internal result by a
@@ -130,7 +131,8 @@ class PythonModeCLITests(unittest.TestCase):
 
     def test_legacy_corrected_uncertainty_is_an_independent_choice(self):
         output, record, csv, bank, _ = self.conversion('legacy-independent',
-            '--mode', 'legacy', '--uncertainty', 'independent')
+            '--mode', 'legacy', '--uncertainty', 'independent',
+            '--no-legacy-background', '--no-legacy-rescale')
         self.assertEqual(record['reduction']['mode'], 'legacy')
         self.assertEqual(record['reduction']['uncertainty'], 'independent')
         self.assertAlmostEqual(csv['intensity'][0], 250., delta=.001)
@@ -143,6 +145,30 @@ class PythonModeCLITests(unittest.TestCase):
         self.assertIn('float32', json.dumps(record['reduction']).lower())
         self.assertIn('F8.0', json.dumps(record['gsas']))
         self.assert_preserved_and_python_only(output, record)
+
+    def test_legacy_defaults_and_independent_opt_outs_record_historical_profile(self):
+        profiles = [
+            ('default', (), True, True, []),
+            ('explicit-on', ('--legacy-background', '--legacy-rescale'), True, True, []),
+            ('no-background', ('--no-legacy-background',), False, True, ['-o']),
+            ('no-rescale', ('--no-legacy-rescale',), True, False, ['-r']),
+            ('both-off', ('--no-legacy-background', '--no-legacy-rescale'), False, False, ['-or']),
+        ]
+        results = {}
+        for label, options, background, rescale, flags in profiles:
+            with self.subTest(profile=label):
+                output, record, csv, bank, _ = self.conversion('flags-'+label, '--mode', 'legacy', *options)
+                reduction = record['reduction']
+                self.assertIs(reduction['background'], background)
+                self.assertIs(reduction['rescale'], rescale)
+                self.assertEqual(reduction['historical_flags'], flags)
+                if not background:
+                    self.assertTrue(all(value == 0 for value in reduction['background_offsets']))
+                if not rescale:
+                    self.assertEqual(reduction['rescale_factor'], 1.)
+                self.assert_preserved_and_python_only(output, record)
+                results[label] = csv
+        np.testing.assert_array_equal(results['default'], results['explicit-on'])
 
     def test_both_modes_keep_one_uniform_grid_holes_and_blank_padding(self):
         for mode in ['correct', 'legacy']:
@@ -177,11 +203,24 @@ class PythonModeCLITests(unittest.TestCase):
                 self.assertEqual(self.source.read_bytes(), self.original_bytes)
 
     def test_legacy_only_switches_are_rejected_by_correct_mode(self):
-        for index, option in enumerate(['--legacy-background', '--legacy-rescale']):
+        for index, option in enumerate(['--legacy-background', '--legacy-rescale',
+                                       '--no-legacy-background', '--no-legacy-rescale']):
             with self.subTest(option=option):
                 output = self.root/f'correct-conflict-{index}'
                 code, _, error = self.invoke('convert', self.source, '--out-dir', output, option)
                 self.assertEqual(code, 2, error)
+                self.assertIn('require --mode legacy', error)
+                self.assertFalse(output.exists())
+                self.assertEqual(self.source.read_bytes(), self.original_bytes)
+
+    def test_conflicting_legacy_switches_are_rejected_before_output(self):
+        for name in ('background', 'rescale'):
+            with self.subTest(switch=name):
+                output = self.root/('conflicting-'+name)
+                with self.assertRaises(SystemExit) as error:
+                    self.invoke('convert', self.source, '--out-dir', output, '--mode', 'legacy',
+                                '--legacy-'+name, '--no-legacy-'+name)
+                self.assertEqual(error.exception.code, 2)
                 self.assertFalse(output.exists())
                 self.assertEqual(self.source.read_bytes(), self.original_bytes)
 

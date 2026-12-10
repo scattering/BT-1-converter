@@ -202,8 +202,8 @@ class InputCutoffCLITests(unittest.TestCase):
         args = argparse.Namespace(inputs=[self.a], out_dir=self.root/'direct', mode='correct', combine=None,
             allow_mixed_temperature=False, allow_partial=False, cutoff=1., keep_detector1=False,
             drop_detector=[], step=None, monitor=None, method='interpolate', uncertainty=None,
-            endpoint=None, zero_count=None, gap_policy='uniform', legacy_background=False,
-            legacy_rescale=False, covariance=False, no_raw=False, instrument_file=None, overwrite=False)
+            endpoint=None, zero_count=None, gap_policy='uniform', legacy_background=None,
+            legacy_rescale=None, covariance=False, no_raw=False, instrument_file=None, overwrite=False)
         cli.convert(args)
         reference = self.run_conversion('namespace-reference', [self.a])
         self.assert_products_equal(args.out_dir, reference, ['a'])
