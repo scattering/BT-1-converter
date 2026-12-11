@@ -2,6 +2,7 @@ import { SPACE_GROUPS, resolveSpaceGroup, constrainCell, reciprocalMetric, isSys
 import { parsePattern } from './pattern-data.mjs';
 import { importCIF } from './cif.mjs';
 import { pickNearestPeak, fitLattice } from './indexing.mjs';
+import { createSeriesTools, validateSeriesState } from './series-ui.mjs';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const COLORS = ['#12666a', '#b45337', '#5f58a3', '#9a6a00'];
@@ -127,7 +128,7 @@ export function validateExplorerWorkspace(input) {
   if (settings.scale!==undefined && !['linear','sqrt','log'].includes(settings.scale)) throw new Error('Unknown intensity scale.');
   output.axis=settings.axis??'twoTheta';output.scale=settings.scale??'linear';output.includeForbidden=settings.includeForbidden===true;
   const activePhaseId = ids.has(input.activePhaseId)?input.activePhaseId:phases[0].id;
-  return {schema:'bt1-pattern-explorer-v2',phases,assignments,activePhaseId,settings:output};
+  return {schema:'bt1-pattern-explorer-v2',phases,assignments,activePhaseId,settings:output,analysis:validateSeriesState(legacy?undefined:input.analysis)};
 }
 
 export function createExplorer(root, { getPatterns = () => [] } = {}) {
@@ -149,6 +150,7 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
   let view = null, ranges = [], geometry = null, drag = null, patternWarnings = [];
   let chosenAssignment=null, fitPreview=null, pickPatternId='', pickMode=false;
   const downloads = new Map();
+  let seriesTools = null;
 
   root.innerHTML = `
     <div class="explore-intro"><div><span class="step">PATTERN EXPLORER</span><h2>Explore a unit cell against your pattern</h2>
@@ -196,6 +198,7 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
           <div id="explore-peak" class="explore-peak">Select a calculated reflection to inspect its HKL, spacing and multiplicity.</div>
           <div id="explore-legend" class="explore-legend"></div>
         </section>
+        <div id="explore-series-tools"></div>
         <section class="panel explore-indexing"><div class="panel-head"><div><h3>Picked peaks &amp; lattice fit</h3><p class="helper">Pick measured maxima, assign HKLs to the active phase, then preview a cell fit. This does not fit peak profiles or intensities.</p></div></div>
           <div class="explore-index-body"><div class="explore-index-controls">
             <label class="field">Peak source pattern<select id="explore-pick-pattern"></select></label>
@@ -233,7 +236,7 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
 
   function workspace() {
     return {schema:PREFS,phases:phases.map(phase=>({...phase,cell:[...phase.cell]})),assignments:assignments.map(row=>({...row,hkl:row.hkl?[...row.hkl]:null})),activePhaseId,
-      settings:{wavelength:state.wavelength,minTwoTheta:state.minTwoTheta,maxTwoTheta:state.maxTwoTheta,axis:state.axis,scale:state.scale,includeForbidden:state.includeForbidden}};
+      settings:{wavelength:state.wavelength,minTwoTheta:state.minTwoTheta,maxTwoTheta:state.maxTwoTheta,axis:state.axis,scale:state.scale,includeForbidden:state.includeForbidden},analysis:seriesTools?.getState()??restored.analysis};
   }
   function save() { try { localStorage.setItem(PREFS,JSON.stringify(workspace())); } catch { /* Workspace export remains available. */ } }
   function syncActivePhase() { Object.assign(activePhase(),{spaceGroup:group.id,cell:[...state.cell]}); }
@@ -504,6 +507,7 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
       patternWarnings = Array.isArray(incoming.warnings) ? incoming.warnings : [];
       const previous = new Set(patterns.map(p => p.id));
       patterns = [...incoming, ...imported];
+      seriesTools?.setPatterns(patterns);
       const available = new Set(patterns.map(p => p.id));
       selected = new Set([...selected].filter(key => available.has(key)));
       if (resultId !== undefined) {
@@ -696,7 +700,7 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
   byId('files').addEventListener('change',async()=>{
     const files=Array.from(byId('files').files||[]);byId('files').value='';
     let count=0;const errors=[];
-    for(const file of files){try{if(file.size>20*1024*1024)throw new Error('Pattern files must be 20 MiB or smaller.');const bytes=await file.arrayBuffer();const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');const parsed=parsePattern(new TextDecoder('utf-8',{fatal:true}).decode(bytes),{name:file.name});for(const [bank,item] of parsed.entries()){item.id=`imported:${hash}:${bank}`;if(imported.some(pattern=>pattern.id===item.id)){errors.push(`${file.name}: identical pattern already imported.`);continue;}imported.push(item);if(selected.size<4)selected.add(item.id);count++;}}catch(error){errors.push(`${file.name}: ${error.message}`);}}
+    for(const file of files){try{if(file.size>20*1024*1024)throw new Error('Pattern files must be 20 MiB or smaller.');const bytes=await file.arrayBuffer();const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),byte=>byte.toString(16).padStart(2,'0')).join('');const parsed=parsePattern(new TextDecoder('utf-8',{fatal:true}).decode(bytes),{name:file.name});for(const [bank,item] of parsed.entries()){item.id=`imported:${hash}:${bank}`;item.sourceIds=[`sha256:${hash}`];item.sourceIdentityComplete=false;if(imported.some(pattern=>pattern.id===item.id)){errors.push(`${file.name}: identical pattern already imported.`);continue;}imported.push(item);if(selected.size<4)selected.add(item.id);count++;}}catch(error){errors.push(`${file.name}: ${error.message}`);}}
     await refreshPatterns();
     if(count&&selectedPatterns().length===1)adoptPattern(selectedPatterns()[0]);
     byId('import-status').textContent=[`${count} pattern${count===1?'':'s'} imported.`,...errors,...patternWarnings].join(' ');
@@ -738,6 +742,7 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
       if(file.size>1024*1024)throw new Error('Workspace JSON must be 1 MiB or smaller.');
       const loaded=validateExplorerWorkspace(JSON.parse(await file.text()));
       phases=loaded.phases;assignments=loaded.assignments;activePhaseId=loaded.activePhaseId;assignmentDrafts.clear();chosenAssignment=null;Object.assign(state,loaded.settings);
+      seriesTools.setState(loaded.analysis);
       for(const name of ['wavelength','min','max'])byId(name).value=state[{wavelength:'wavelength',min:'minTwoTheta',max:'maxTwoTheta'}[name]];
       byId('axis').value=state.axis;byId('scale').value=state.scale;byId('forbidden').checked=state.includeForbidden;view=null;
       activatePhase(activePhaseId);byId('phase-status').textContent=`Loaded ${phases.length} phases and ${assignments.length} observed peaks. This replaced the explorer’s phases and assignments; measured patterns are unchanged.`;
@@ -801,11 +806,19 @@ export function createExplorer(root, { getPatterns = () => [] } = {}) {
     };
     worker.onerror=event=>{workerFailed=true;clearReflections(`Reflection calculation failed: ${event.message || 'worker error'}. Reload to restart.`);};
   }catch(error){workerFailed=true;showStatus(`Reflection worker could not start: ${error.message}`,true);}
+  seriesTools=createSeriesTools(byId('series-tools'),{onChange:save,onDerivedPattern(pattern){
+    const existing=imported.findIndex(item=>item.id===pattern.id);
+    if(existing>=0)imported[existing]=pattern;else imported.push(pattern);
+    selected=new Set([pattern.id,...selected].slice(0,4));
+    state.scale='linear';byId('scale').value='linear';view=null;
+    refreshPatterns();
+  }});
+  seriesTools.setState(restored.analysis);
   syncGroup();renderPhases();renderAssignments();renderPlot();queueCalculation(0);
   if(restoreWarning)byId('phase-status').textContent=restoreWarning;
   return {
     refreshPatterns,
     async activate(options){await refreshPatterns(options);renderPlot();},
-    destroy(){clearTimeout(debounce);worker?.terminate();for(const url of downloads.values())URL.revokeObjectURL(url);},
+    destroy(){clearTimeout(debounce);worker?.terminate();seriesTools.destroy();for(const url of downloads.values())URL.revokeObjectURL(url);},
   };
 }

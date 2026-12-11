@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { axisValue, inverseAxis, intensityValue, patternSegments, validateExplorerWorkspace } from './explorer.mjs';
 import { parsePattern } from './pattern-data.mjs';
+import { validateSeriesState } from './series-ui.mjs';
 
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
 
@@ -138,4 +139,26 @@ test('workspace import enforces bounds, finite settings and typed fit-selection 
     x=>{x.assignments[0].use='false';},
     x=>{x.phases[0].visible='false';},
   ]) {const source=workspace();mutate(source);assert.throws(()=>validateExplorerWorkspace(source));}
+});
+
+test('analysis workspace preserves unloaded source identities and explicit temperatures without sharing objects', () => {
+  const source=workspace();
+  source.analysis={...validateSeriesState(),selectedIds:['imported:source:0'],temperatures:{'imported:source:0':0},
+    difference:{a:'imported:source:0',b:'saved:reference.csv',scale:1.2,alignment:'linear',acknowledgeUnknownWavelength:true}};
+  const restored=validateExplorerWorkspace(JSON.parse(JSON.stringify(source)));
+  assert.deepEqual(restored.analysis,source.analysis);
+  restored.analysis.temperatures['imported:source:0']=80;
+  restored.analysis.selectedIds.push('other');
+  assert.equal(source.analysis.temperatures['imported:source:0'],0);
+  assert.equal(source.analysis.selectedIds.length,1);
+  assert.equal(validateExplorerWorkspace(workspace()).analysis.selectedIds,null);
+});
+
+test('analysis workspace rejects invalid temperatures, unbounded selections and unsafe difference settings', () => {
+  for(const mutate of [
+    x=>{x.temperatures={scan:-1};},x=>{x.temperatures={scan:'80'};},x=>{x.temperatures={scan:Infinity};},
+    x=>{x.selectedIds=['scan','scan'];},x=>{x.selectedIds=Array.from({length:101},(_,i)=>`scan${i}`);},
+    x=>{x.difference.scale=-1;},x=>{x.difference.scale=NaN;},x=>{x.difference.acknowledgeUnknownWavelength='true';},
+    x=>{x.difference.alignment='nearest';},x=>{x.regionMin=x.regionMax;},x=>{x.normalize='false';},
+  ]) {const source=workspace();source.analysis=validateSeriesState();mutate(source.analysis);assert.throws(()=>validateExplorerWorkspace(source));}
 });

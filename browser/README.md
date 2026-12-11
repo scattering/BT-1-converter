@@ -66,6 +66,66 @@ cells inconsistent with their stated symmetry are rejected. Per-block errors
 let valid phases from the same file remain usable. Review any setting-choice
 warnings, especially files specifying only an international number.
 
+### Temperature series and pattern differences
+
+The explorer's **Temperature series** tools use the measured mean temperature
+from each individual conversion's matching JSON sidecar. The scan's recorded
+temperature range remains visible. Nominal setpoints and numbers in filenames
+are not treated as measurements. Combined scans retain their source temperature
+range but have no automatically assigned representative temperature. Enter a
+manual temperature in kelvin for an imported or combined pattern, or to override
+the displayed measurement; clearing it restores the metadata value. Manual
+values are labeled and saved by stable pattern identity in the workspace.
+
+Select scans independently of the four-pattern main overlay. The waterfall sorts
+by temperature and keeps repeated temperatures as separate traces; missing
+temperatures are explicitly excluded until supplied. Vertical offsets and
+optional display normalization affect the drawing only. Gaps break each trace.
+Comparisons in 2θ require compatible wavelengths and acquisition conditions;
+temperature alone does not establish sample, field or intensity-scale equivalence.
+
+Choose a 2θ region to plot the recorded-bin maximum position, maximum intensity
+or trapezoidal integrated intensity versus temperature. Integration includes
+only complete adjacent valid intervals inside the region, and reports actual
+coverage. No missing interval is bridged, no boundary value is interpolated and
+no background is removed. A sampled maximum is not a fitted peak center; a
+regional integral can include background or several overlapping peaks. CSV
+exports retain temperatures, their provenance, coverage and the numerical
+statistics. Integral sigmas are conditional on independent bins and aggregate
+shared trapezoid-endpoint weights before quadrature. Conversion covariance is
+not consumed; known reference-interpolation correlations suppress integral
+sigmas rather than presenting them as independent observations.
+
+In **Pattern differences**, choose A and reference B and an explicit fixed scale
+to calculate `A − scale × B`. The default matches recorded 2θ values within
+1e-7 degrees on A's full grid. Unmatched or masked positions remain invalid.
+Optional linear interpolation of B onto A uses only adjacent valid reference
+points, never extrapolates, and never crosses a declared or inferred gap.
+Known wavelength mismatches are rejected. Missing wavelengths require explicit
+confirmation that the measurement wavelengths agree. The plot uses a signed
+linear intensity axis so negative differences remain visible.
+
+For independent input patterns, marginal uncertainties use
+`sigma_difference = hypot(sigma_A, scale × sigma_B)`. Interpolated reference
+variance uses squared interpolation weights. These uncertainties condition on
+the chosen scale and exclude monitor, calibration and scale uncertainty and
+inter-bin covariance. Known shared input sources suppress unavailable
+cross-pattern uncertainties; a pattern subtracted from itself uses the exact
+same-pattern covariance. Source hashes identify snapshots, not proof of
+statistical independence. Inputs without uncertainties do not acquire invented
+sigmas. Review the exported warnings, including inherited legacy uncertainty
+policies, before using a difference quantitatively.
+
+Download the difference and its provenance or add it to the main explorer.
+The analysis CSV includes a `break_before` column; JSON retains the full derived
+pattern and warnings. CSVs with unavailable sigmas (blank fields) or exact zero
+sigmas cannot be reimported as measured patterns by the existing strict reader.
+Use the in-session add button for derived overlays and retain JSON provenance.
+Source patterns are preserved. Derived arrays remain in this tab; workspace JSON
+saves analysis selections, manual temperatures and controls, not measured or
+derived arrays. Reimport the same files to reconnect their saved temperatures;
+recalculate differences from their sources after reopening the app.
+
 ### Pick peaks, assign HKLs and fit a cell
 
 Choose a measured pattern as the pick source, then pick near a peak or enter its
@@ -130,6 +190,24 @@ a=3.615128141935339 Å from a pattern generated at 3.615 Å; angular RMS was
 other phase was unchanged. Downloaded assignment residuals, all-phase reflection
 CSV, workspace JSON and visible-phase SVG were inspected. Evidence is under
 `artifacts/indexing-ui-20261210/`.
+
+Temperature-series/difference validation on December 10, 2026: 128 JavaScript,
+162 native conversion (no skips), and 39 browser Python tests passed. An
+independent NumPy interpolation-matrix/covariance calculation checked 100
+synthetic cases: 5,189 difference values, 7,596 validity decisions and 100 region
+integrals. Maximum absolute difference errors were 1.14e-13 in intensity and
+1.07e-14 in sigma. Reproduce with `tools/validate_pattern_analysis.py --output
+artifacts/pattern-analysis-oracle.json`.
+
+Live browser checks covered repeated temperatures, sampled peak shifts,
+signed/gapped differences, missing-wavelength acknowledgment, shared-source
+uncertainty suppression, stale-preview invalidation, downloaded CSV/JSON/SVG,
+and restored manual temperatures after same-file reimport. A 100-pattern,
+330,000-point synthetic series produced all 100 trend/table entries, correctly
+reported ten partially covered regions, and retained 3,287 valid bins in a
+selected difference. Real metadata was checked against 200 saved per-output
+sidecars. Evidence is under `artifacts/series-ui-20261210/`; these are validation
+fixtures, not measurements of temperature-dependent material properties.
 
 ## Installed runtime and provenance
 

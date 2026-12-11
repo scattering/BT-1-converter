@@ -16,7 +16,8 @@ APP_FILES = ("index.html", "app.mjs", "ncnr.mjs", "storage.mjs", "compatibility.
              "cutoffs.mjs", "conversion-options.mjs", "worker.mjs", "explorer.mjs",
              "explorer.css", "pattern-data.mjs", "crystallography.mjs",
              "explorer-worker.mjs", "space-groups.mjs", "space-groups.LICENSE.txt",
-             "space-groups.PROVENANCE.txt", "indexing.mjs", "cif.mjs")
+             "space-groups.PROVENANCE.txt", "indexing.mjs", "cif.mjs",
+             "pattern-analysis.mjs", "series-ui.mjs", "series.css")
 RUNTIME_SUFFIXES = {".js", ".mjs", ".wasm", ".json", ".zip", ".whl"}
 CONFIG = {
     "runtimeURL": "./pyodide/",

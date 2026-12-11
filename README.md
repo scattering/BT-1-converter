@@ -22,6 +22,9 @@ or imported patterns, with editable space groups and lattice parameters and
 calculated HKL position overlays. It uses all 230 space-group types, including
 530 settings and their systematic absences. Pick measured peaks, assign HKLs,
 preview a fitted lattice, or import CIF cells for multiple phase overlays.
+Temperature-series tools compare scans in a waterfall and plot regional peak
+positions or integrated intensities versus temperature. Pattern differences
+support explicit reference scaling, gap-aware alignment and uncertainty export.
 This independent viewer does not change conversion results; its ticks predict
 positions, not intensities or phase identity.
 See [the explorer guide](browser/README.md#explore-pattern).

@@ -46,7 +46,9 @@ function finish({ name, format, wavelength, rows, description, bank }) {
   const inferredBreaks = breakBefore.filter(Boolean).length;
   if (inferredBreaks) description += ` Display breaks at ${inferredBreaks} interval${inferredBreaks === 1 ? '' : 's'} wider than 1.5× the smallest observed step; gaps are inferred for drawing only, not restored data or validity.`;
   return { name, format, wavelength: wavelengthValue(wavelength), angles, intensity, sigma, valid,
-    breakBefore, description, ...(bank === undefined ? {} : { bank }) };
+    breakBefore, description, temperature: null, temperatureRange: null,
+    temperatureNote: 'Measured temperature not recorded.', sourceIds: [], sourceIdentityComplete: false,
+    conversion: { mode: null, uncertainty: null }, ...(bank === undefined ? {} : { bank }) };
 }
 
 function csvFields(line, lineNumber) {
@@ -224,6 +226,51 @@ function sourceWavelength(metadata, name) {
   return wavelengths[0];
 }
 
+function measuredTemperature(input) {
+  const summary = input?.header?.temp_summary;
+  if (summary === undefined || summary === null) return { value: null, invalid: false };
+  // A nominal setpoint or a number in the title is not a measured temperature.
+  // Invalid temperature provenance does not invalidate the pattern itself.
+  const valid = typeof summary === 'object' && !Array.isArray(summary) && summary.unit === 'K' &&
+    ['mean', 'min', 'max'].every(key => typeof summary[key] === 'number' && Number.isFinite(summary[key]) && summary[key] >= 0) &&
+    summary.min <= summary.mean && summary.mean <= summary.max &&
+    (summary.count === undefined || Number.isSafeInteger(summary.count) && summary.count > 0);
+  if (!valid) return { value: null, invalid: true };
+  return { value: { mean: summary.mean, min: summary.min, max: summary.max,
+    count: summary.count ?? null, unit: 'K', source: 'measured' }, invalid: false };
+}
+
+function sourceMetadata(metadata) {
+  // The matching per-output sidecar establishes membership. A saved conversion
+  // can contain several separately converted scans, so result-wide input lists
+  // must never be attached indiscriminately to each output pattern.
+  const inputs = metadata?.inputs || [];
+  const temperatures = inputs.map(measuredTemperature), measured = temperatures.map(item => item.value).filter(Boolean);
+  const invalidCount = temperatures.filter(item => item.invalid).length;
+  let temperature = null, temperatureRange = null, temperatureNote = 'Measured temperature not recorded.';
+  if (inputs.length === 1 && measured.length === 1) {
+    temperature = measured[0];
+    temperatureNote = 'Measured scan temperature in kelvin; range describes readings during acquisition.';
+  } else if (inputs.length > 1) {
+    if (measured.length) temperatureRange = {
+      min: measured.reduce((value, item) => Math.min(value, item.min), Infinity),
+      max: measured.reduce((value, item) => Math.max(value, item.max), -Infinity),
+      sourceCount: inputs.length, measuredSourceCount: measured.length, complete: measured.length === inputs.length,
+    };
+    temperatureNote = `Combined pattern from ${inputs.length} scans; no single measured temperature is assigned. Enter a representative temperature explicitly to include it in a temperature series.`;
+    if (measured.length !== inputs.length) temperatureNote += ` Measured temperature is available for ${measured.length} of ${inputs.length} sources; any displayed range is incomplete.`;
+  }
+  if (invalidCount) temperatureNote += ` Invalid measured-temperature metadata ignored for ${invalidCount} source${invalidCount === 1 ? '' : 's'}.`;
+  const hashes = inputs.map(input => typeof input?.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(input.sha256) ? input.sha256.toLowerCase() : null);
+  const sourceIds = [...new Set(hashes.filter(Boolean).map(hash => `sha256:${hash}`))];
+  const mode = ['correct', 'legacy'].includes(metadata?.reduction?.mode) ? metadata.reduction.mode : null;
+  const uncertainty = ['independent', 'legacy-linear'].includes(metadata?.reduction?.uncertainty) ? metadata.reduction.uncertainty : null;
+  return { temperature, temperatureRange, temperatureNote, sourceIds,
+    // Complete hashes identify acquisition file snapshots, not proof that two
+    // different hashes represent statistically independent measurements.
+    sourceIdentityComplete: inputs.length > 0 && hashes.every(Boolean), conversion: { mode, uncertainty } };
+}
+
 /** Prefer full-precision CSV over quantized GSAS/DAT copies of the same result. */
 export async function patternsFromResult(result) {
   if (!result || !Array.isArray(result.files)) throw new Error('Saved conversion has no file list.');
@@ -242,7 +289,8 @@ export async function patternsFromResult(result) {
       catch (error) { throw new Error(`${metadataFile.name}: cannot read conversion metadata: ${error.message}`); }
     }
     const parsed = parsePattern(await fileText(file), { name: file.name, wavelength: sourceWavelength(metadata, file.name) });
-    for (const pattern of parsed) patterns.push({ ...pattern, id: `${result.id}:${file.name}`, resultId: result.id,
+    const provenance = sourceMetadata(metadata);
+    for (const pattern of parsed) patterns.push({ ...pattern, ...provenance, id: `${result.id}:${file.name}`, resultId: result.id,
       description: [result.options?.mode ? `${result.options.mode} conversion` : 'Saved conversion', result.created, pattern.description].filter(Boolean).join(' · ') });
   }
   return patterns;

@@ -166,3 +166,88 @@ test('saved results reject contradictory or malformed metadata and ambiguous out
   await assert.rejects(() => patternsFromResult({ files: [{ name: 'scan.csv' }] }), /unavailable/);
   await assert.rejects(() => patternsFromResult(null), /file list/);
 });
+
+const provenancePattern = async inputs => (await patternsFromResult({ id: 'provenance', files: [
+  savedFile('scan.csv', csv), savedFile('scan.json', JSON.stringify({ inputs,
+    reduction: { mode: 'legacy', uncertainty: 'legacy-linear' } })),
+] }))[0];
+const measuredInput = (mean, overrides = {}) => ({ path: '/scan.bt1', sha256: 'A'.repeat(64), header: {
+  wavelength: 2.0777, temperature_start: 999, title: 'nominal 400 K',
+  temp_summary: { mean, min: mean - 0.1, max: mean + 0.2, count: 201, unit: 'K', ...overrides },
+} });
+
+test('single converted pattern retains measured temperature range, source hash and actual uncertainty policy', async () => {
+  const pattern = await provenancePattern([measuredInput(3.25)]);
+  assert.deepEqual(pattern.temperature, { mean: 3.25, min: 3.15, max: 3.45, count: 201, unit: 'K', source: 'measured' });
+  assert.equal(pattern.temperatureRange, null);
+  assert.match(pattern.temperatureNote, /Measured scan temperature/);
+  assert.deepEqual(pattern.sourceIds, ['sha256:' + 'a'.repeat(64)]);
+  assert.equal(pattern.sourceIdentityComplete, true);
+  assert.deepEqual(pattern.conversion, { mode: 'legacy', uncertainty: 'legacy-linear' });
+});
+
+test('combined patterns keep source ranges without inventing a representative temperature even at equal means', async () => {
+  for (const secondMean of [3.25, 3.3, 250]) {
+    const pattern = await provenancePattern([measuredInput(3.25), measuredInput(secondMean)]);
+    assert.equal(pattern.temperature, null);
+    assert.deepEqual(pattern.temperatureRange, { min: 3.15, max: secondMean + 0.2,
+      sourceCount: 2, measuredSourceCount: 2, complete: true });
+    assert.match(pattern.temperatureNote, /no single measured temperature/);
+    assert.match(pattern.temperatureNote, /representative temperature explicitly/);
+    assert.deepEqual(pattern.sourceIds, ['sha256:' + 'a'.repeat(64)]);
+  }
+});
+
+test('missing measured temperature remains unknown and incomplete combined ranges are identified', async () => {
+  const absent = { header: { wavelength: 2.0777, temperature_start: 100, title: '300 K', temperatures: [20, 30] } };
+  const single = await provenancePattern([absent]);
+  assert.equal(single.temperature, null);
+  assert.equal(single.temperatureRange, null);
+  assert.match(single.temperatureNote, /not recorded/);
+  const combined = await provenancePattern([measuredInput(80), absent]);
+  assert.equal(combined.temperature, null);
+  assert.deepEqual(combined.temperatureRange, { min: 79.9, max: 80.2, sourceCount: 2, measuredSourceCount: 1, complete: false });
+  assert.match(combined.temperatureNote, /range is incomplete/);
+  assert.equal(combined.sourceIdentityComplete, false);
+  const unknown = await provenancePattern([absent, absent]);
+  assert.equal(unknown.temperatureRange, null);
+  assert.equal(unknown.temperature, null);
+});
+
+test('invalid temperature metadata is reported without losing usable observations or guessing units', async () => {
+  const bad = [
+    { mean: '80' }, { mean: true }, { mean: null }, { min: 81 }, { max: 79 },
+    { min: -1 }, { unit: 'C' }, { unit: undefined }, { count: 0 }, { count: 2.5 }, { count: true },
+  ];
+  for (const invalid of bad) {
+    const pattern = await provenancePattern([measuredInput(80, invalid)]);
+    assert.equal(pattern.temperature, null, JSON.stringify(invalid));
+    assert.match(pattern.temperatureNote, /Invalid measured-temperature metadata ignored/);
+    assert.deepEqual(pattern.intensity, [-12.5, 0, NaN, 30]);
+  }
+  for (const temp_summary of [true, [], '80']) {
+    const pattern = await provenancePattern([{ header: { temp_summary } }]);
+    assert.equal(pattern.temperature, null);
+    assert.match(pattern.temperatureNote, /Invalid measured-temperature/);
+  }
+  assert.equal((await provenancePattern([measuredInput(80, { count: undefined })])).temperature.count, null);
+  assert.equal((await provenancePattern([measuredInput(0, { min: 0, max: 0 })])).temperature.mean, 0);
+});
+
+test('source identities use only valid sidecar hashes, never filenames or an unrelated result-wide input list', async () => {
+  const sources = [{ sha256: 'a'.repeat(64) }, { sha256: 'B'.repeat(64) }, { sha256: 'b'.repeat(64) },
+    { sha256: 'wrong', path: '/same.bt1' }, { path: '/same.bt1' }];
+  const pattern = await provenancePattern(sources);
+  assert.deepEqual(pattern.sourceIds, ['sha256:' + 'a'.repeat(64), 'sha256:' + 'b'.repeat(64)]);
+  assert.equal(pattern.sourceIdentityComplete, false);
+  const saved = await patternsFromResult({ id: 'multi', inputs: [{ sha256: 'c'.repeat(64), temperature: 900 }], files: [
+    savedFile('a.csv', csv), savedFile('a.json', JSON.stringify({ inputs: [measuredInput(10)] })),
+    savedFile('b.csv', csv), savedFile('b.json', JSON.stringify({ inputs: [{ ...measuredInput(20), sha256: 'b'.repeat(64) }] })),
+    savedFile('unknown.csv', csv),
+  ] });
+  assert.deepEqual(saved.map(p => p.temperature?.mean ?? null), [10, 20, null]);
+  assert.deepEqual(saved.map(p => p.sourceIds), [['sha256:' + 'a'.repeat(64)], ['sha256:' + 'b'.repeat(64)], []]);
+  assert.deepEqual(saved[2].conversion, { mode: null, uncertainty: null });
+  assert.equal(saved[2].sourceIdentityComplete, false);
+  assert.equal(parsePattern('10 2')[0].temperature, null);
+});
